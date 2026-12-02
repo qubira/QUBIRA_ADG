@@ -54,7 +54,8 @@ export const TIPOS_DOC = {
   PLN: { nombre: 'Plan', clase: 'DOC', icono: 'flag', derivable: true,
     uso: 'Fijar objetivos, actividades, responsables, plazos y recursos.',
     ruta: '{A} crea → áreas participantes revisan → {A} aprueba (sin participantes: {A} revisa → GG aprueba)',
-    detalles: ['Plan anual', 'Plan estratégico', 'Plan de mejora', 'Plan de capacitación', 'Plan de tratamiento de riesgos', 'Plan de continuidad'] },
+    detalles: ['Plan anual', 'Plan estratégico', 'Plan de mejora', 'Plan de capacitación', 'Plan de tratamiento de riesgos', 'Plan de continuidad',
+      'Plan de comunicación y contenidos', 'Plan de marketing', 'Plan de expansión'] },
   CLG: { nombre: 'Consulta legal', clase: 'DOC', icono: 'gavel', revisoras: ['ODACL'],
     uso: 'Pedir a ODACL una opinión jurídica antes de decidir y dejarla registrada.',
     ruta: '{A} crea → ODACL revisa → ODACL aprueba',
@@ -105,6 +106,22 @@ const c = (key, label, input = 'text', extra = {}) => ({ key, label, input, ...e
 const VINETAS = 'Escribe cada punto en una l\u00ednea que empiece con \u00ab- \u00bb para mostrarlo como vi\u00f1eta.';
 /* Tipos con numeración fija escrita en sus títulos (modelo Word): número que toma «Observaciones por área» */
 export const NUMERACION_FIJA = { PLN: 15 };
+/* Tipos de plan: cada uno muestra sus propias herramientas (secciones con `enfoque`) */
+export const ENFOQUES_PLAN = { general: 'General', contenido: 'Comunicación y contenidos', pais: 'Expansión a otro país' };
+const ESTADOS_PIEZA = ['Por aprobar', 'Aprobado', 'Con cambios', 'Producido', 'Programado', 'Publicado', 'Descartado'];
+const CLAVES_PAIS = ['estructura', 'opciones_datos', 'sesion_pais', 'fichas_producto', 'forma_societaria', 'parametros_pais'];
+const tieneDato = v => !(v == null || v === '' || (Array.isArray(v) && !v.length));
+/* Enfoque del plan: el elegido o, si no hay, el que se deduce de lo ya escrito */
+export function enfoquePlan(dat) {
+  if (dat.enfoque_plan) return dat.enfoque_plan;
+  return CLAVES_PAIS.some(k => tieneDato(dat[k])) ? ENFOQUES_PLAN.pais : ENFOQUES_PLAN.general;
+}
+/* Una sección con `enfoque` solo se muestra en ese tipo de plan, salvo que ya tenga datos */
+function seccionVisible(sec, dat) {
+  if (!sec.enfoque) return true;
+  if (sec.enfoque.includes(enfoquePlan(dat))) return true;
+  return sec.key ? tieneDato(dat[sec.key]) : false;
+}
 const NIVELES = ['Alta', 'Media', 'Baja'];
 const riesgos = () => S.lista('riesgos', 'Riesgos (ISO 31000)', [
   c('riesgo', 'Riesgo'), c('probabilidad', 'Probabilidad', 'select', { opciones: NIVELES }),
@@ -170,9 +187,13 @@ export const PLANTILLAS = {
       S.campos('Siguiente reunión', [c('proxima_reunion', 'Fecha', 'date'), c('proxima_agenda', 'Tema previsto')]),
     ] },
   ],
-  // Plan: estructura del modelo Word ADG-PLN (numeración fija 1–15, subsecciones 8.x y 9.x)
+  // Plan: estructura del modelo Word ADG-PLN (numeración fija 1–15). Las subsecciones
+  // (nivel 2) se numeran solas al imprimir (8.1, 8.2…) según las que tengan contenido.
+  // `enfoque`: la sección solo aparece en ese tipo de plan (o si ya tiene datos).
   PLN: [
     { id: 'resumen', label: '1–5 Resumen y alcance', secciones: [
+      S.campos('Tipo de plan', [c('enfoque_plan', 'Enfoque del plan', 'select', { opciones: Object.values(ENFOQUES_PLAN) })],
+        { soloEdicion: true, ayuda: 'Muestra las herramientas propias de cada tipo de plan (calendario de publicaciones, estructura por país…). No se imprime.' }),
       S.titulo('1. Resumen ejecutivo'),
       S.texto('resumen_ejecutivo', 'Resumen ejecutivo', { intro: true, rows: 8 }),
       S.titulo('2. Periodo del plan'),
@@ -184,44 +205,75 @@ export const PLANTILLAS = {
         { intro: true, boton: 'Agregar objetivo', vacio: 'Sin objetivos específicos.' }),
       S.titulo('5. Alcance'),
       S.texto('alcance_incluye', 'Incluye', { nivel: 3, rows: 6, ayuda: VINETAS }),
-      S.texto('alcance_no_incluye', 'No incluye', { nivel: 3, rows: 4 }),
+      S.texto('alcance_no_incluye', 'No incluye', { nivel: 3, rows: 4, ayuda: VINETAS }),
+      S.lista('publico_objetivo', 'Público objetivo', [c('segmento', 'Segmento'), c('necesidad', 'Qué necesita o busca', 'textarea'), c('canal', 'Dónde se le encuentra')],
+        { nivel: 3, boton: 'Agregar segmento', vacio: 'Sin público definido.' }),
     ] },
     { id: 'diagnostico', label: '6–7 Diagnóstico y decisiones', secciones: [
       S.titulo('6. Punto de partida'),
       S.texto('punto_partida_intro', 'Introducción', { intro: true, rows: 2 }),
       S.lista('punto_partida', 'Puntos que deben cambiar', [c('hoy', 'Hoy'), c('donde', 'Dónde está'), c('cambia', 'Qué cambia')], { intro: true, boton: 'Agregar punto' }),
+      S.lista('foda', 'Análisis FODA', [c('factor', 'Factor', 'select', { opciones: ['Fortaleza', 'Oportunidad', 'Debilidad', 'Amenaza'] }), c('descripcion', 'Descripción', 'textarea')],
+        { nivel: 3, boton: 'Agregar factor', vacio: 'Sin análisis FODA.', nuevo: { factor: 'Fortaleza' } }),
       S.titulo('7. Decisiones adoptadas y ajustes'),
       S.texto('decisiones_intro', 'Introducción', { intro: true, rows: 2 }),
       S.lista('decisiones', 'Decisiones', [c('tema', 'Tema'), c('decision', 'Decisión'), c('veredicto', 'Veredicto'), c('ajuste', 'Ajuste incorporado')], { intro: true, boton: 'Agregar decisión' }),
     ] },
     { id: 'diseno', label: '8 Diseño de la solución', secciones: [
       S.titulo('8. Diseño de la solución'),
-      S.texto('estructura', '8.1 Estructura de países y entidades', { nivel: 2, rows: 8, ayuda: VINETAS }),
-      S.lista('opciones_datos', '8.2 Separación de los datos', [c('opcion', 'Opción'), c('como', 'Cómo funciona', 'textarea'), c('evaluacion', 'Evaluación', 'textarea')], { nivel: 2, boton: 'Agregar opción' }),
-      S.texto('separacion_practica', 'Detalle de la separación', { intro: true, rows: 6 }),
-      S.texto('sesion_pais', '8.3 Inicio de sesión y sesión por país', { nivel: 2, rows: 10 }),
-      S.texto('codificacion', '8.4 Codificación de documentos', { nivel: 2, rows: 8 }),
-      S.lista('fichas_producto', '8.5 Productos: crearlos en un país y venderlos en otro', [c('ficha', 'Ficha'), c('guarda', 'Qué guarda', 'textarea'), c('dueno', 'De quién es')], { nivel: 2, boton: 'Agregar ficha' }),
-      S.texto('productos_flujo', 'Flujo de productos', { intro: true, rows: 6 }),
-      S.lista('areas_pais', '8.6 Áreas corporativas y locales', [c('tipo', 'Tipo'), c('areas', 'Áreas'), c('funcionan', 'Cómo funcionan', 'textarea')], { nivel: 2, boton: 'Agregar fila' }),
-      S.texto('areas_pais_nota', 'Nota sobre las áreas', { intro: true, rows: 3 }),
-      S.texto('vista_global', '8.7 Vista global consolidada', { nivel: 2, rows: 8 }),
-      S.lista('parametros_pais', '8.8 Parámetros que cambian por país', [c('parametro', 'Parámetro'), c('pe', 'Perú (PE)'), c('ar', 'Argentina (AR)')], { nivel: 2, boton: 'Agregar parámetro' }),
+      S.texto('diseno_intro', 'Introducción', { intro: true, rows: 3 }),
+      // Generales: sirven para cualquier plan
+      S.lista('lineas_accion', 'Líneas de acción', [c('linea', 'Línea'), c('objetivo', 'Objetivo', 'textarea'), c('frecuencia', 'Frecuencia u horario'), c('cierre', 'Resultado o cierre esperado')],
+        { nivel: 2, boton: 'Agregar línea', vacio: 'Sin líneas de acción.' }),
+      S.lista('especificaciones', 'Especificaciones y estándares', [c('aspecto', 'Aspecto'), c('especificacion', 'Especificación', 'textarea')],
+        { nivel: 2, boton: 'Agregar especificación', vacio: 'Sin especificaciones.' }),
+      S.lista('etapas', 'Etapas o temas por periodo', [c('periodo', 'Periodo'), c('tema', 'Tema'), c('enfoque', 'Enfoque', 'textarea')],
+        { nivel: 2, boton: 'Agregar etapa', vacio: 'Sin etapas.' }),
+      S.lista('fechas_clave', 'Fechas clave', [c('fecha', 'Fecha'), c('evento', 'Qué pasa'), c('uso', 'Cómo se aprovecha', 'textarea')],
+        { nivel: 2, boton: 'Agregar fecha', vacio: 'Sin fechas clave.' }),
+      // Comunicación y contenidos
+      S.lista('calendario', 'Calendario de publicaciones', [c('codigo', 'N.º'), c('fecha', 'Fecha', 'date'), c('hora', 'Hora', 'time'),
+        c('linea', 'Línea'), c('titulo', 'Título'), c('gancho', 'Texto en pantalla'), c('guion', 'Guion (voz)', 'textarea'), c('hashtags', 'Hashtags'),
+        c('estado', 'Estado', 'select', { opciones: ESTADOS_PIEZA })],
+        { nivel: 2, enfoque: [ENFOQUES_PLAN.contenido], boton: 'Agregar publicación', vacio: 'Sin publicaciones programadas.', nuevo: { estado: 'Por aprobar' }, conteo: 'estado' }),
+      S.lista('hashtags', 'Hashtags y palabras clave', [c('grupo', 'Grupo o línea'), c('etiquetas', 'Etiquetas', 'textarea'), c('uso', 'Cómo se usan')],
+        { nivel: 2, enfoque: [ENFOQUES_PLAN.contenido], boton: 'Agregar grupo', vacio: 'Sin hashtags.' }),
+      S.lista('checklist', 'Lista de verificación', [c('paso', 'Paso', 'textarea'), c('responsable', 'Responsable'), c('momento', 'Cuándo')],
+        { nivel: 2, boton: 'Agregar paso', vacio: 'Sin lista de verificación.' }),
+      // Expansión a otro país
+      S.texto('estructura', 'Estructura de países y entidades', { nivel: 2, rows: 8, ayuda: VINETAS, enfoque: [ENFOQUES_PLAN.pais] }),
+      S.lista('opciones_datos', 'Separación de los datos', [c('opcion', 'Opción'), c('como', 'Cómo funciona', 'textarea'), c('evaluacion', 'Evaluación', 'textarea')], { nivel: 2, boton: 'Agregar opción', enfoque: [ENFOQUES_PLAN.pais] }),
+      S.texto('separacion_practica', 'Detalle de la separación', { intro: true, rows: 6, enfoque: [ENFOQUES_PLAN.pais] }),
+      S.texto('sesion_pais', 'Inicio de sesión y sesión por país', { nivel: 2, rows: 10, enfoque: [ENFOQUES_PLAN.pais] }),
+      S.texto('codificacion', 'Codificación de documentos', { nivel: 2, rows: 8, enfoque: [ENFOQUES_PLAN.pais] }),
+      S.lista('fichas_producto', 'Productos: crearlos en un país y venderlos en otro', [c('ficha', 'Ficha'), c('guarda', 'Qué guarda', 'textarea'), c('dueno', 'De quién es')], { nivel: 2, boton: 'Agregar ficha', enfoque: [ENFOQUES_PLAN.pais] }),
+      S.texto('productos_flujo', 'Flujo de productos', { intro: true, rows: 6, enfoque: [ENFOQUES_PLAN.pais] }),
+      S.lista('areas_pais', 'Áreas corporativas y locales', [c('tipo', 'Tipo'), c('areas', 'Áreas'), c('funcionan', 'Cómo funcionan', 'textarea')], { nivel: 2, boton: 'Agregar fila', enfoque: [ENFOQUES_PLAN.pais] }),
+      S.texto('areas_pais_nota', 'Nota sobre las áreas', { intro: true, rows: 3, enfoque: [ENFOQUES_PLAN.pais] }),
+      S.texto('vista_global', 'Vista global consolidada', { nivel: 2, rows: 8, enfoque: [ENFOQUES_PLAN.pais] }),
+      S.lista('parametros_pais', 'Parámetros que cambian por país', [c('parametro', 'Parámetro'), c('pe', 'Perú (PE)'), c('ar', 'Argentina (AR)')], { nivel: 2, boton: 'Agregar parámetro', enfoque: [ENFOQUES_PLAN.pais] }),
     ] },
     { id: 'legal', label: '9 Marco legal', secciones: [
       S.titulo('9. Marco legal y regulatorio'),
-      S.lista('forma_societaria', '9.1 Forma societaria', [c('aspecto', 'Aspecto'), c('sucursal', 'Sucursal (art. 118, Ley 19.550)'), c('srl', 'S.R.L. (recomendada)'), c('sa', 'S.A.')], { nivel: 2, boton: 'Agregar aspecto' }),
-      S.texto('forma_societaria_texto', 'Recomendación societaria', { intro: true, rows: 7 }),
-      S.texto('datos_personales', '9.2 Datos personales', { nivel: 2, rows: 9 }),
+      S.lista('forma_societaria', 'Forma societaria', [c('aspecto', 'Aspecto'), c('sucursal', 'Sucursal (art. 118, Ley 19.550)'), c('srl', 'S.R.L. (recomendada)'), c('sa', 'S.A.')], { nivel: 2, boton: 'Agregar aspecto', enfoque: [ENFOQUES_PLAN.pais] }),
+      S.texto('forma_societaria_texto', 'Recomendación societaria', { intro: true, rows: 7, enfoque: [ENFOQUES_PLAN.pais] }),
+      S.lista('normas_aplicables', 'Normas y políticas aplicables', [c('norma', 'Norma o política'), c('exige', 'Qué exige', 'textarea'), c('cumplimiento', 'Cómo se cumple', 'textarea')],
+        { nivel: 2, boton: 'Agregar norma', vacio: 'Sin normas registradas.' }),
+      S.texto('datos_personales', 'Datos personales', { nivel: 2, rows: 9 }),
       S.texto('datos_personales_nota', 'Nota', { intro: true, estilo: 'nota', rows: 3 }),
-      S.texto('equipos_cobros', '9.3 Equipos entre países, propiedad intelectual y cobros', { nivel: 2, rows: 8 }),
-      S.lista('contratos_grupo', '9.4 Contratos del grupo que deben existir antes de operar', [c('contrato', 'Contrato'), c('entre', 'Entre'), c('responsable', 'Responsable')], { nivel: 2, boton: 'Agregar contrato' }),
+      S.texto('equipos_cobros', 'Equipos entre países, propiedad intelectual y cobros', { nivel: 2, rows: 8, enfoque: [ENFOQUES_PLAN.pais] }),
+      S.lista('contratos_grupo', 'Contratos del grupo que deben existir antes de operar', [c('contrato', 'Contrato'), c('entre', 'Entre'), c('responsable', 'Responsable')], { nivel: 2, boton: 'Agregar contrato', enfoque: [ENFOQUES_PLAN.pais] }),
+      S.lista('autorizaciones', 'Autorizaciones, licencias y derechos', [c('elemento', 'Elemento'), c('requisito', 'Qué se necesita', 'textarea'),
+        c('estado', 'Estado', 'select', { opciones: ['Pendiente', 'En trámite', 'Cumplido', 'No aplica'] })],
+        { nivel: 2, boton: 'Agregar autorización', vacio: 'Sin autorizaciones.', nuevo: { estado: 'Pendiente' } }),
     ] },
     { id: 'actividades', label: '10–11 Cronograma y presupuesto', secciones: [
       S.titulo('10. Cronograma de actividades'),
       S.texto('cronograma_intro', 'Introducción', { intro: true, rows: 2 }),
       S.lista('actividades', 'Cronograma de actividades', [c('fase', 'N.º'), c('actividad', 'Actividad', 'textarea'), c('responsable', 'Responsable'), c('inicio', 'Inicio'), c('fin', 'Fin'), c('criterio', 'Criterio de salida', 'textarea')],
         { intro: true, boton: 'Agregar actividad', vacio: 'Sin actividades.' }),
+      S.lista('roles', 'Roles y responsabilidades', [c('rol', 'Rol'), c('responsable', 'Responsable'), c('responsabilidad', 'Responsabilidad', 'textarea')],
+        { nivel: 2, boton: 'Agregar rol', vacio: 'Sin roles definidos.' }),
       S.titulo('11. Presupuesto'),
       S.texto('presupuesto_intro', 'Introducción', { intro: true, rows: 2 }),
       S.lista('presupuesto', 'Presupuesto', [c('concepto', 'Concepto'), c('monto', 'Monto'), c('fuente', 'Fuente')],
@@ -232,6 +284,10 @@ export const PLANTILLAS = {
       { ...riesgos(), intro: true },
       S.titulo('13. Seguimiento y control'),
       S.texto('seguimiento', 'Seguimiento y control', { intro: true, rows: 6 }),
+      S.lista('tablero_indicadores', 'Tablero de indicadores', [c('indicador', 'Indicador'), c('que_indica', 'Qué indica', 'textarea'), c('frecuencia', 'Frecuencia'),
+        c('meta', 'Meta'), c('responsable', 'Responsable'), c('resultado', 'Resultado')],
+        { nivel: 2, boton: 'Agregar indicador', vacio: 'Sin indicadores.' }),
+      S.texto('aprobacion_entregables', 'Aprobación de entregables', { nivel: 2, rows: 4 }),
       S.titulo('14. Decisiones pendientes'),
       S.lista('decisiones_pendientes', 'Decisiones pendientes', [c('decision', 'Decisión'), c('recomendacion', 'Recomendación')], { intro: true, boton: 'Agregar decisión' }),
     ] },
@@ -348,6 +404,13 @@ function resumenTotal(seccion, dat) {
   return '';
 }
 
+/* «Por aprobar 51 · Producido 42»: cuántas filas hay en cada valor de una columna */
+function conteoPor(filas, key) {
+  const n = {};
+  for (const f of filas) { const v = f[key] || 'Sin dato'; n[v] = (n[v] || 0) + 1; }
+  return Object.entries(n).map(([v, k]) => `${esc(v)} <b class="tabular-nums text-gray-700">${k}</b>`).join(' · ');
+}
+
 function renderSeccion(sec, dat) {
   if (sec.tipo === 'titulo') {
     return `<h3 class="border-b border-gray-200 pb-1 pt-2 text-base font-bold uppercase tracking-wide text-gray-900">${esc(sec.titulo)}</h3>`;
@@ -369,6 +432,7 @@ function renderSeccion(sec, dat) {
           ${control(col, dat[col.key], `id="${id}" data-k="${col.key}" data-input="${col.input}"`)}
         </div>`; }).join('')}
       </div>
+      ${sec.ayuda ? `<p class="mt-2 text-xs text-gray-500">${esc(sec.ayuda)}</p>` : ''}
     </fieldset>`;
   }
   if (sec.tipo === 'areas') {
@@ -387,6 +451,7 @@ function renderSeccion(sec, dat) {
     return `<section class="space-y-2" data-lista="${sec.key}">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h3 class="font-semibold text-gray-900">${esc(sec.titulo)} <span class="text-xs font-normal text-gray-500">(${filas.length})</span></h3>
+        ${sec.conteo && filas.length ? `<p class="w-full text-xs text-gray-500 sm:order-last">${conteoPor(filas, sec.conteo)}</p>` : ''}
         <button type="button" class="btn-secondary text-sm" data-agregar="${sec.key}">${icon('add', 16)} ${esc(sec.boton || 'Agregar')}</button>
       </div>
       ${filas.length ? `<div class="overflow-x-auto rounded-xl border border-gray-200">
@@ -415,7 +480,7 @@ export function renderPestana(tipo, tabId, dat) {
   const tab = (PLANTILLAS[tipo] || []).find(t => t.id === tabId);
   if (!tab) return '';
   return `<h2 class="mb-4 border-b pb-2 text-base font-bold text-gray-800">${esc(tab.label)}</h2>
-    <div class="space-y-6" data-secciones="${tabId}">${tab.secciones.map(s => renderSeccion(s, dat)).join('')}</div>`;
+    <div class="space-y-6" data-secciones="${tabId}">${tab.secciones.filter(s => seccionVisible(s, dat)).map(s => renderSeccion(s, dat)).join('')}</div>`;
 }
 
 /* Conecta los controles de una pestaña con `dat`. onChange: guardar; volver: repintar la pestaña */
@@ -501,11 +566,12 @@ function parrafos(texto, citar) {
     : b.tipo === 'p' ? `<p class="text-justify text-sm leading-relaxed">${b.lineas.map(citar).join('<br>')}</p>` : '').join('');
 }
 
-function previewSeccion(sec, dat, citar, n, fija = false) {
+function previewSeccion(sec, dat, citar, n, fija = false, numSub = null) {
+  if (sec.soloEdicion || !seccionVisible(sec, dat)) return '';
   const h = titulo => {
     if (sec.intro) return '';
     if (!fija) return `<h2 class="mb-2 border-b border-gray-300 pb-1 text-sm font-bold uppercase">${n}. ${esc(titulo)}</h2>`;
-    if (sec.nivel === 2) return `<h3 class="mb-2 mt-1 text-sm font-bold text-teal-700">${esc(titulo)}</h3>`;
+    if (sec.nivel === 2) return `<h3 class="mb-2 mt-1 text-sm font-bold text-teal-700">${numSub ? `${numSub} ` : ''}${esc(titulo)}</h3>`;
     return `<h4 class="mb-1 text-sm font-bold text-teal-700">${esc(titulo)}</h4>`;
   };
   if (sec.tipo === 'titulo') return fija ? `<h2 class="mb-2 mt-2 border-b border-gray-300 pb-1 text-sm font-bold uppercase">${esc(sec.titulo)}</h2>` : '';
@@ -529,6 +595,7 @@ function previewSeccion(sec, dat, citar, n, fija = false) {
   if (sec.tipo === 'lista') {
     const filas = (dat[sec.key] || []).filter(f => sec.columnas.some(col => !vacio(f[col.key])));
     if (!filas.length) return '';
+    if (sec.key === 'calendario') return `<div>${h(sec.titulo)}${fichasCalendario(sec, filas, citar)}</div>`;
     const proforma = sec.total === 'proforma';
     let pie = '';
     if (proforma) {
@@ -548,6 +615,25 @@ function previewSeccion(sec, dat, citar, n, fija = false) {
     </table></div>`;
   }
   return '';
+}
+
+/* Calendario de publicaciones impreso: un resumen por estado y una ficha por pieza
+   (en una tabla de 9 columnas el guion no se podría leer en A4) */
+function fichasCalendario(sec, filas, citar) {
+  const col = Object.fromEntries(sec.columnas.map(x => [x.key, x]));
+  const fechaCorta = iso => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
+    return m ? new Intl.DateTimeFormat('es-PE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]))) : (iso || '');
+  };
+  const linea = (et, v) => vacio(v) ? '' : `<p class="text-xs leading-relaxed"><span class="font-semibold text-gray-600">${et}:</span> ${citar(String(v))}</p>`;
+  const conteo = {};
+  for (const f of filas) { const e = f.estado || 'Sin estado'; conteo[e] = (conteo[e] || 0) + 1; }
+  return `<p class="mb-2 text-xs text-gray-600">${filas.length} piezas · ${Object.entries(conteo).map(([e, k]) => `${esc(e)}: ${k}`).join(' · ')}</p>
+    <div class="space-y-2">${filas.map(f => `<div class="break-inside-avoid rounded border border-gray-200 px-3 py-2">
+      <p class="text-xs font-bold text-gray-900">${[f.codigo, fechaCorta(f.fecha), f.hora, f.linea].filter(x => !vacio(x)).map(esc).join(' · ')}${f.estado ? ` <span class="font-normal text-gray-500">(${esc(f.estado)})</span>` : ''}</p>
+      ${f.titulo ? `<p class="text-sm font-semibold">${citar(String(f.titulo))}</p>` : ''}
+      ${linea(col.gancho.label, f.gancho)}${linea(col.guion.label, f.guion)}${linea(col.hashtags.label, f.hashtags)}
+    </div>`).join('')}</div>`;
 }
 
 /* Texto estándar de una constancia cuando no se escribió uno propio */
@@ -571,10 +657,14 @@ export function previewContenido(tipo, dat, citar, inicio = 1) {
     return { html: partes.join(''), siguiente: n };
   }
   const fija = !!NUMERACION_FIJA[tipo];
+  // Numeración fija: las subsecciones (nivel 2) toman «N.k» según las que se imprimen
+  let principal = null, sub = 0;
   for (const tab of PLANTILLAS[tipo] || []) {
     for (const sec of tab.secciones) {
-      const html = previewSeccion(sec, dat, citar, n, fija);
-      if (html) { partes.push(html); if (!fija) n++; }
+      if (fija && sec.tipo === 'titulo') { principal = (/^(\d+)\./.exec(sec.titulo) || [])[1] || null; sub = 0; }
+      const numSub = fija && sec.nivel === 2 && !sec.intro && principal ? `${principal}.${sub + 1}` : null;
+      const html = previewSeccion(sec, dat, citar, n, fija, numSub);
+      if (html) { partes.push(html); if (numSub) sub++; if (!fija) n++; }
     }
   }
   return { html: partes.join(''), siguiente: fija ? NUMERACION_FIJA[tipo] : n };
