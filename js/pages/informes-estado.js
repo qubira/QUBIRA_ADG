@@ -1,14 +1,37 @@
 import { api } from '../api.js';
 import { navigate } from '../state.js';
-import { toast, showModal, closeModal, confirmModal, spinner, icon, pageHeader, fmtDate, ESTADOS_IMPLEMENTACION as ESTADOS_RF } from '../utils.js';
+import { toast, showModal, closeModal, confirmModal, pedirMotivo, spinner, icon, pageHeader, fmtDate, fmtDateTime, ESTADOS_IMPLEMENTACION as ESTADOS_RF } from '../utils.js';
+import { PANEL } from '../panel.js';
+import {
+  TIPOS_DOC, TIPOS_CREABLES, CLASE_ETIQUETA, PLANTILLAS, CLASIFICACIONES, AREAS, NOMBRES_AREAS,
+  nombreTipo, rutaTipo, codigoProvisional, renderPestana, wirePestana, previewContenido,
+} from './documentacion-plantillas.js';
+
+// Ruta del m\u00f3dulo en el panel (la API conserva /informes-estado)
+const BASE = '/documentacion';
 
 // --- Constantes -----------------------------------------------------------
+// Estados de los documentos antiguos (sin registro central) y del borrador
 const ESTADOS_INFORME = {
   borrador:    { label: 'Borrador',       color: 'bg-gray-100 text-gray-700 border-gray-300' },
   en_revision: { label: 'En revisi\u00f3n', color: 'bg-amber-100 text-amber-800 border-amber-300' },
   emitido:     { label: 'Emitido',        color: 'bg-blue-100 text-blue-800 border-blue-300' },
   cerrado:     { label: 'Cerrado',        color: 'bg-emerald-100 text-emerald-800 border-emerald-300' },
 };
+// Estados del registro central (CODIFICACION.md \u00a75)
+const ESTADOS_CENTRAL = {
+  'EN RUTA':  { label: 'En ruta',   color: 'bg-amber-100 text-amber-800 border-amber-300' },
+  OBSERVADO:  { label: 'Observado', color: 'bg-orange-100 text-orange-800 border-orange-300' },
+  APROBADO:   { label: 'Aprobado',  color: 'bg-emerald-100 text-emerald-800 border-emerald-300' },
+  EMITIDA:    { label: 'Emitida',   color: 'bg-blue-100 text-blue-800 border-blue-300' },
+  VIGENTE:    { label: 'Vigente',   color: 'bg-emerald-100 text-emerald-800 border-emerald-300' },
+  ACEPTADA:   { label: 'Aceptada',  color: 'bg-emerald-100 text-emerald-800 border-emerald-300' },
+  RECHAZADO:  { label: 'Rechazado', color: 'bg-red-100 text-red-800 border-red-300' },
+  ANULADO:    { label: 'Anulado',   color: 'bg-gray-200 text-gray-600 border-gray-300 line-through' },
+  ARCHIVADO:  { label: 'Archivado', color: 'bg-slate-100 text-slate-700 border-slate-300' },
+};
+const estadoClave = inf => inf.doc_estado || inf.estado;
+const esEstadoProyecto = inf => (inf.plantilla || 'estado_proyecto') === 'estado_proyecto';
 
 const COLORES_RF = {
   operativo_maqueta: 'bg-green-100 text-green-800',
@@ -66,6 +89,30 @@ const TABS = [
   { id: 'anexos',       label: 'Anexos' },
 ];
 
+/* Pestañas según el tipo: el informe de estado de proyecto conserva las suyas;
+   los demás usan Portada + las pestañas de su plantilla + Observaciones (si otras
+   áreas revisan) + Anexos. */
+function tabsPara(inf) {
+  if (esEstadoProyecto(inf)) return TABS;
+  const propias = (PLANTILLAS[inf.tipo_doc] || []).map(t => ({ id: t.id, label: t.label, plantilla: true }));
+  const conObservaciones = areasObservacion(inf, inf.datos || {}).length || TIPOS_DOC[inf.tipo_doc]?.derivable;
+  return [
+    { id: 'portada', label: 'Portada' },
+    ...propias,
+    ...(conObservaciones ? [{ id: 'observaciones', label: 'Observaciones' }] : []),
+    { id: 'anexos', label: 'Anexos' },
+  ];
+}
+const esPestanaPlantilla = (inf, tab) => !esEstadoProyecto(inf) && (PLANTILLAS[inf.tipo_doc] || []).some(t => t.id === tab);
+
+/* Áreas que dejan observaciones: participantes (derivación), área destino o revisoras fijas del tipo */
+function areasObservacion(inf, dat) {
+  const tipo = TIPOS_DOC[inf.tipo_doc] || {};
+  if (esEstadoProyecto(inf) || tipo.derivable) return areasParticipantes(dat, inf);
+  if (tipo.destino) return inf.area_destino ? [inf.area_destino] : [];
+  return tipo.revisoras || [];
+}
+
 // --- Helpers --------------------------------------------------------------
 function esc(s) {
   if (s == null) return '';
@@ -73,7 +120,8 @@ function esc(s) {
 }
 
 function stateBadge(estado) {
-  const cfg = ESTADOS_INFORME[estado] || { label: estado, color: 'bg-gray-100 text-gray-700 border-gray-300' };
+  if (estado && typeof estado === 'object') estado = estadoClave(estado);
+  const cfg = ESTADOS_CENTRAL[estado] || ESTADOS_INFORME[estado] || { label: estado, color: 'bg-gray-100 text-gray-700 border-gray-300' };
   return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${cfg.color}">${cfg.label}</span>`;
 }
 
@@ -125,51 +173,68 @@ async function renderLista() {
     _projects = projects;
   } catch (e) {
     app.innerHTML = `<div class="card p-6 text-center">
-      <p class="text-red-700 mb-4" role="alert">Error al cargar informes: ${esc(e.message)}</p>
+      <p class="text-red-700 mb-4" role="alert">Error al cargar la documentación: ${esc(e.message)}</p>
       <button class="btn-secondary">Reintentar</button>
     </div>`;
     app.querySelector('button').addEventListener('click', renderLista);
     return;
   }
 
-  const total       = _informes.length;
-  const borradores  = _informes.filter(i => i.estado === 'borrador').length;
-  const enRevision  = _informes.filter(i => i.estado === 'en_revision').length;
-  const emitidos    = _informes.filter(i => i.estado === 'emitido').length;
+  const cuenta = fn => _informes.filter(fn).length;
+  const total      = _informes.length;
+  const borradores = cuenta(i => estadoClave(i) === 'borrador');
+  const enRuta     = cuenta(i => ['EN RUTA', 'en_revision'].includes(estadoClave(i)));
+  const observados = cuenta(i => estadoClave(i) === 'OBSERVADO');
+  const aprobados  = cuenta(i => ['APROBADO', 'EMITIDA', 'VIGENTE', 'ACEPTADA', 'ARCHIVADO', 'emitido', 'cerrado'].includes(estadoClave(i)));
+  const tiposUsados = [...new Set(_informes.map(i => i.tipo_doc))];
+  const estadosUsados = [...new Set(_informes.map(estadoClave))];
 
   app.innerHTML = `
     <div class="[&>div]:flex-wrap [&>div]:gap-3">
       ${pageHeader(
-        'Informes de Estado del Proyecto',
-        'IT-IE \u00b7 \u00c1rea emisora: OTI \u00b7 Revisores: ODN y OPP \u00b7 Aprueba: ADG',
-        `<button data-action="nuevo" class="btn-primary whitespace-nowrap">${icon('add', 18)} Nuevo informe</button>`
+        'Documentación',
+        `Informes, memorandos, actas, planes, solicitudes y más · Código con la sigla del área emisora (${esc(PANEL)}) · Se numera al emitir`,
+        `<div class="flex flex-wrap gap-2">
+          <a href="#/documentos" class="btn-secondary whitespace-nowrap">${icon('inventory_2', 18)} Registro y pendientes</a>
+          <button data-action="nuevo" class="btn-primary whitespace-nowrap">${icon('add', 18)} Nuevo documento</button>
+        </div>`
       )}
     </div>
 
-    <!-- KPIs -->
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-6">
-      ${kpiCard('Total de informes', total, 'summarize', 'bg-primary-50 text-primary-700')}
+    <div class="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4 mb-6">
+      ${kpiCard('Total de documentos', total, 'folder_copy', 'bg-primary-50 text-primary-700')}
       ${kpiCard('Borradores', borradores, 'edit_note', 'bg-gray-100 text-gray-500')}
-      ${kpiCard('En revisi\u00f3n', enRevision, 'rate_review', 'bg-amber-50 text-amber-600')}
-      ${kpiCard('Emitidos', emitidos, 'check_circle', 'bg-blue-50 text-blue-600')}
+      ${kpiCard('En ruta', enRuta, 'alt_route', 'bg-amber-50 text-amber-600')}
+      ${kpiCard('Observados', observados, 'feedback', 'bg-orange-50 text-orange-600')}
+      ${kpiCard('Aprobados o emitidos', aprobados, 'check_circle', 'bg-emerald-50 text-emerald-600')}
     </div>
 
     <section class="card overflow-hidden" aria-labelledby="informes-list-title">
       <div class="flex flex-wrap items-end justify-between gap-4 px-4 sm:px-5 py-4 border-b border-gray-200">
         <div>
-          <h2 id="informes-list-title" class="font-semibold text-gray-900">Registro de informes</h2>
+          <h2 id="informes-list-title" class="font-semibold text-gray-900">Registro de documentos del área</h2>
           <p id="informes-count" class="text-sm text-gray-500 mt-1" aria-live="polite"></p>
         </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full sm:w-auto">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 w-full lg:w-auto">
+          <label class="label mb-0">Buscar
+            <input id="filter-buscar" type="search" class="input mt-1" placeholder="Código o título" />
+          </label>
+          <label class="label mb-0">Tipo
+            <select id="filter-tipo" class="input mt-1">
+              <option value="">Todos los tipos</option>
+              ${TIPOS_CREABLES.map(t => `<option value="${t}" ${tiposUsados.includes(t) ? '' : 'class="text-gray-400"'}>${t} · ${esc(nombreTipo(t))}</option>`).join('')}
+            </select>
+          </label>
           <label class="label mb-0">Estado
             <select id="filter-estado" class="input mt-1">
               <option value="">Todos los estados</option>
-              ${Object.entries(ESTADOS_INFORME).map(([k,v]) => `<option value="${k}">${v.label}</option>`).join('')}
+              ${estadosUsados.map(k => `<option value="${esc(k)}">${esc((ESTADOS_CENTRAL[k] || ESTADOS_INFORME[k] || { label: k }).label)}</option>`).join('')}
             </select>
           </label>
           <label class="label mb-0 min-w-0">Proyecto
-            <select id="filter-project" class="input mt-1 sm:max-w-64">
-              <option value="">Todos los proyectos</option>
+            <select id="filter-project" class="input mt-1 lg:max-w-56">
+              <option value="">Todos</option>
+              <option value="__sin__">Sin proyecto (internos)</option>
               ${_projects.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}
             </select>
           </label>
@@ -180,8 +245,9 @@ async function renderLista() {
         <table class="w-full text-sm" aria-labelledby="informes-list-title">
           <thead>
             <tr class="text-xs font-semibold text-gray-500 uppercase tracking-wider border-b border-gray-100 bg-gray-50/60">
-              <th class="px-4 py-3 text-left">C\u00f3digo</th>
-              <th class="px-4 py-3 text-left">T\u00edtulo</th>
+              <th class="px-4 py-3 text-left">Código</th>
+              <th class="px-4 py-3 text-left">Tipo</th>
+              <th class="px-4 py-3 text-left">Título</th>
               <th class="px-4 py-3 text-left">Proyecto</th>
               <th class="px-4 py-3 text-left">Estado</th>
               <th class="px-4 py-3 text-left">Fecha</th>
@@ -195,9 +261,8 @@ async function renderLista() {
     </section>
   `;
 
-  // Eventos
-  document.getElementById('filter-estado').addEventListener('change', aplicarFiltros);
-  document.getElementById('filter-project').addEventListener('change', aplicarFiltros);
+  ['filter-tipo', 'filter-estado', 'filter-project'].forEach(id => document.getElementById(id).addEventListener('change', aplicarFiltros));
+  document.getElementById('filter-buscar').addEventListener('input', aplicarFiltros);
 
   app.addEventListener('click', async e => {
     const btn = e.target.closest('[data-action]');
@@ -205,12 +270,12 @@ async function renderLista() {
     const { action, id } = btn.dataset;
     if (action === 'nuevo') openNuevoModal();
     if (action === 'limpiar') {
-      document.getElementById('filter-estado').value = '';
-      document.getElementById('filter-project').value = '';
+      ['filter-buscar', 'filter-tipo', 'filter-estado', 'filter-project'].forEach(f => { document.getElementById(f).value = ''; });
       aplicarFiltros();
-      document.getElementById('filter-estado').focus();
+      document.getElementById('filter-buscar').focus();
     }
     if (action === 'eliminar') await eliminarInforme(id);
+    if (action === 'duplicar') await duplicarDocumento(id, btn);
   });
   aplicarFiltros();
 }
@@ -229,66 +294,99 @@ function emptyState(hasFilters) {
     <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-primary-50 text-primary-700" aria-hidden="true">
       ${icon(hasFilters ? 'search_off' : 'description', 24)}
     </div>
-    <p class="mt-4 font-semibold text-gray-900">${hasFilters ? 'No hay informes con estos filtros' : 'A\u00fan no hay informes de estado'}</p>
-    <p class="mt-1 text-sm text-gray-500">${hasFilters ? 'Prueba con otro estado o proyecto.' : 'Crea un informe para documentar el avance de un proyecto.'}</p>
+    <p class="mt-4 font-semibold text-gray-900">${hasFilters ? 'No hay documentos con estos filtros' : 'Aún no hay documentos'}</p>
+    <p class="mt-1 text-sm text-gray-500">${hasFilters ? 'Prueba con otro tipo, estado o proyecto.' : 'Crea un informe, memorando, acta, plan u otro documento del área.'}</p>
     <button class="mt-4 ${hasFilters ? 'btn-secondary' : 'btn-primary'}" data-action="${hasFilters ? 'limpiar' : 'nuevo'}">
-      ${icon(hasFilters ? 'filter_alt_off' : 'add', 18)} ${hasFilters ? 'Limpiar filtros' : 'Nuevo informe'}
+      ${icon(hasFilters ? 'filter_alt_off' : 'add', 18)} ${hasFilters ? 'Limpiar filtros' : 'Nuevo documento'}
     </button>
   </div>`;
 }
 
+function vencido(inf) {
+  if (!inf.fecha_limite || !['borrador', 'EN RUTA', 'OBSERVADO', 'en_revision'].includes(estadoClave(inf))) return false;
+  return String(inf.fecha_limite).slice(0, 10) < new Date().toISOString().slice(0, 10);
+}
+
 function renderFilasInformes(list) {
   if (!list.length) return '';
-  return list.map(inf => `
+  return list.map(inf => {
+    const tipo = TIPOS_DOC[inf.tipo_doc];
+    const pendiente = inf.pendiente ? `<span class="block text-xs text-gray-500 mt-0.5">Le toca: ${esc(inf.pendiente.area)} ${inf.pendiente.accion === 'REVISA' ? 'revisa' : 'aprueba'}</span>` : '';
+    return `
     <tr class="border-b border-gray-100 hover:bg-gray-50/50 transition-colors">
-      <td class="px-4 py-3">
-        <span class="font-mono text-xs font-bold text-gray-700 bg-gray-100 px-2 py-0.5 rounded">${esc(inf.codigo)}</span>
+      <td class="px-4 py-3 whitespace-nowrap">
+        ${inf.codigo
+          ? `<span class="font-mono text-xs font-bold text-gray-700 bg-gray-100 px-2 py-0.5 rounded">${esc(inf.codigo)}</span>`
+          : `<span class="font-mono text-xs text-gray-500 border border-dashed border-gray-300 px-2 py-0.5 rounded" title="El número se asigna al emitir">${esc(inf.area || PANEL)}-${esc(inf.tipo_doc)} · borrador</span>`}
       </td>
-      <td class="px-4 py-3 font-medium text-gray-900"><a class="text-primary-700 hover:underline break-words" href="#/informes-estado/${encodeURIComponent(inf.id)}">${esc(inf.titulo)}</a></td>
-      <td class="px-4 py-3 text-gray-600 text-sm">${esc(inf.project_name || '\u2014')}</td>
-      <td class="px-4 py-3">${stateBadge(inf.estado)}</td>
-      <td class="px-4 py-3 text-gray-500 text-sm">${fmtDate(inf.fecha_emision || inf.created_at)}</td>
+      <td class="px-4 py-3 text-gray-700"><span class="inline-flex items-center gap-1.5">${icon(tipo?.icono || 'description', 16)} ${esc(nombreTipo(inf.tipo_doc))}</span>${inf.detalle ? `<span class="block text-xs text-gray-500">${esc(inf.detalle)}</span>` : ''}</td>
+      <td class="px-4 py-3 font-medium text-gray-900"><a class="text-primary-700 hover:underline break-words" href="#${BASE}/${encodeURIComponent(inf.id)}">${esc(inf.titulo)}</a></td>
+      <td class="px-4 py-3 text-gray-600 text-sm">${esc(inf.project_name || '—')}</td>
+      <td class="px-4 py-3">${stateBadge(inf)}${pendiente}${vencido(inf) ? '<span class="block text-xs font-semibold text-red-700 mt-0.5">Plazo vencido</span>' : ''}</td>
+      <td class="px-4 py-3 text-gray-500 text-sm whitespace-nowrap">${fmtDate(inf.fecha_emision || inf.created_at)}</td>
       <td class="px-4 py-3 text-right">
         <div class="flex items-center justify-end gap-1">
-          <a href="#/informes-estado/${encodeURIComponent(inf.id)}" class="p-2 rounded-lg hover:bg-primary-50 text-primary-700" title="Editar informe" aria-label="Editar informe">
-            ${icon('edit', 16)}
+          <a href="#${BASE}/${encodeURIComponent(inf.id)}" class="p-2 rounded-lg hover:bg-primary-50 text-primary-700" title="Abrir documento" aria-label="Abrir ${esc(inf.titulo)}">
+            ${icon(inf.doc_id && inf.doc_estado !== 'OBSERVADO' ? 'visibility' : 'edit', 16)}
           </a>
-          ${inf.estado === 'borrador' ? `<button data-action="eliminar" data-id="${esc(inf.id)}" class="p-2 rounded-lg hover:bg-red-50 text-red-600" title="Eliminar borrador" aria-label="Eliminar borrador">
+          <button data-action="duplicar" data-id="${esc(inf.id)}" class="p-2 rounded-lg hover:bg-gray-100 text-gray-600" title="Duplicar como borrador nuevo" aria-label="Duplicar ${esc(inf.titulo)}">
+            ${icon('content_copy', 16)}
+          </button>
+          ${inf.estado === 'borrador' && !inf.doc_id ? `<button data-action="eliminar" data-id="${esc(inf.id)}" class="p-2 rounded-lg hover:bg-red-50 text-red-600" title="Eliminar borrador" aria-label="Eliminar borrador ${esc(inf.titulo)}">
             ${icon('delete', 16)}
           </button>` : ''}
         </div>
       </td>
-    </tr>`).join('');
+    </tr>`;
+  }).join('');
 }
 
 function aplicarFiltros() {
+  const buscar    = document.getElementById('filter-buscar').value.trim().toLowerCase();
+  const tipo      = document.getElementById('filter-tipo').value;
   const estado    = document.getElementById('filter-estado').value;
   const projectId = document.getElementById('filter-project').value;
   let lista = _informes;
-  if (estado)    lista = lista.filter(i => i.estado === estado);
-  if (projectId) lista = lista.filter(i => String(i.project_id) === projectId);
+  if (buscar)    lista = lista.filter(i => `${i.codigo || ''} ${i.titulo || ''} ${i.detalle || ''}`.toLowerCase().includes(buscar));
+  if (tipo)      lista = lista.filter(i => i.tipo_doc === tipo);
+  if (estado)    lista = lista.filter(i => estadoClave(i) === estado);
+  if (projectId === '__sin__') lista = lista.filter(i => !i.project_id);
+  else if (projectId) lista = lista.filter(i => String(i.project_id) === projectId);
   document.getElementById('tabla-informes').innerHTML = renderFilasInformes(lista);
-  document.getElementById('informes-count').textContent = `${lista.length} ${lista.length === 1 ? 'informe' : 'informes'}`;
+  document.getElementById('informes-count').textContent = `${lista.length} ${lista.length === 1 ? 'documento' : 'documentos'}`;
   document.getElementById('informes-table').hidden = !lista.length;
   const empty = document.getElementById('informes-empty');
   empty.hidden = !!lista.length;
-  empty.innerHTML = lista.length ? '' : emptyState(!!(estado || projectId));
+  empty.innerHTML = lista.length ? '' : emptyState(!!(buscar || tipo || estado || projectId));
 }
 
 async function eliminarInforme(id) {
   const inf = _informes.find(i => String(i.id) === id);
   if (!inf) return;
   const ok = await confirmModal(
-    `\u00bfEliminar el informe <strong>${esc(inf.codigo)}</strong>? Esta acci\u00f3n no se puede deshacer.`,
-    { title: 'Eliminar informe', confirmLabel: 'Eliminar', danger: true }
+    `¿Eliminar el borrador <strong>${esc(inf.titulo)}</strong>? Todavía no tiene código, así que no se pierde ningún número. Esta acción no se puede deshacer.`,
+    { title: 'Eliminar borrador', confirmLabel: 'Eliminar', danger: true }
   );
   if (!ok) return;
   try {
     await api.delete(`/informes-estado/${id}`);
-    toast('Informe eliminado');
-    if (location.hash === '#/informes-estado') renderLista();
+    toast('Borrador eliminado');
+    if (location.hash === `#${BASE}` || location.hash === '#/informes-estado') renderLista();
   } catch (e) {
     toast('Error al eliminar: ' + e.message, 'error');
+  }
+}
+
+async function duplicarDocumento(id, boton) {
+  if (boton) boton.disabled = true;
+  try {
+    const nuevo = await api.post(`/informes-estado/${encodeURIComponent(id)}/duplicar`, {});
+    toast('Copia creada como borrador');
+    navigate(`${BASE}/${nuevo.id}`);
+  } catch (e) {
+    toast('No se pudo duplicar: ' + e.message, 'error');
+  } finally {
+    if (boton?.isConnected) boton.disabled = false;
   }
 }
 
@@ -388,67 +486,120 @@ function completarDesdeProyecto(actual, origen) {
 }
 
 function openNuevoModal() {
-  showModal('Nuevo Informe de Estado', `
-    <div class="space-y-4">
-      <div>
-        <label class="label" for="ni-titulo">T\u00edtulo del informe *</label>
-        <input id="ni-titulo" class="input w-full" placeholder="Ej: Informe de Estado \u2013 Sistema de Gesti\u00f3n Qubira" />
+  const tarjeta = t => {
+    const d = TIPOS_DOC[t];
+    const reg = d.clase === 'REG';
+    return `<label class="relative flex min-w-0 gap-3 rounded-xl border p-3 ${reg ? 'cursor-not-allowed border-dashed border-gray-200 bg-gray-50 opacity-70' : 'cursor-pointer border-gray-200 hover:border-primary-400 has-[:checked]:border-primary-500 has-[:checked]:bg-primary-50'}">
+      <input type="radio" name="ni-tipo" value="${t}" class="sr-only" ${reg ? 'disabled' : ''} ${t === 'INF' ? 'checked' : ''} />
+      <span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${reg ? 'bg-gray-200 text-gray-500' : 'bg-primary-50 text-primary-700'}" aria-hidden="true">${icon(d.icono, 18)}</span>
+      <span class="min-w-0">
+        <span class="flex flex-wrap items-center gap-1.5"><span class="font-mono text-xs font-bold text-gray-700">${t}</span><span class="font-semibold text-gray-900">${esc(d.nombre)}</span>
+          <span class="rounded px-1.5 text-[10px] font-semibold uppercase tracking-wide ${d.clase === 'VER' ? 'bg-violet-100 text-violet-700' : d.clase === 'REG' ? 'bg-teal-100 text-teal-700' : 'bg-blue-100 text-blue-700'}">${CLASE_ETIQUETA[d.clase]}</span></span>
+        <span class="mt-0.5 block text-xs text-gray-500">${esc(reg ? d.registro : d.uso)}</span>
+      </span>
+    </label>`;
+  };
+  showModal('Nuevo documento', `
+    <div class="space-y-5">
+      <fieldset>
+        <legend class="label">Tipo de documento *</legend>
+        <div class="grid gap-2 sm:grid-cols-2" id="ni-tipos">${Object.keys(TIPOS_DOC).map(tarjeta).join('')}</div>
+      </fieldset>
+      <div id="ni-modalidad-box" class="rounded-xl border border-gray-200 p-3">
+        <p class="label mb-2">Modalidad del informe</p>
+        <div class="flex flex-wrap gap-4 text-sm">
+          <label class="inline-flex items-center gap-2"><input type="radio" name="ni-modalidad" value="general" checked class="accent-blue-600" /> Informe general (gestión, análisis, resultados)</label>
+          <label class="inline-flex items-center gap-2"><input type="radio" name="ni-modalidad" value="estado_proyecto" class="accent-blue-600" /> Estado de un proyecto (requisitos, brechas, escenarios)</label>
+        </div>
       </div>
       <div>
-        <label class="label" for="ni-project">Proyecto vinculado</label>
-        <select id="ni-project" class="input w-full">
-          <option value="">\u2014 Sin proyecto \u2014</option>
-          ${_projects.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}
-        </select>
-        <p class="mt-1 text-xs text-gray-500">Se copiar\u00e1n los datos disponibles y los requisitos del proyecto.</p>
+        <label class="label" for="ni-titulo">Título o asunto *</label>
+        <input id="ni-titulo" class="input w-full" maxlength="300" placeholder="Ej: Plan anual de seguridad de la información 2027" />
       </div>
-      <div>
-        <label class="label" for="ni-fecha">Fecha l\u00edmite de respuesta</label>
-        <input id="ni-fecha" type="date" class="input w-full" />
+      <div class="grid gap-4 sm:grid-cols-2">
+        <div>
+          <label class="label" for="ni-project">Proyecto vinculado <span id="ni-project-opc" class="font-normal text-gray-500">(opcional)</span></label>
+          <select id="ni-project" class="input w-full">
+            <option value="">— Sin proyecto: documento interno o de estrategia —</option>
+            ${_projects.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="label" for="ni-fecha">Fecha límite de respuesta</label>
+          <input id="ni-fecha" type="date" class="input w-full" />
+        </div>
+        <div id="ni-destino-box" hidden>
+          <label class="label" for="ni-destino">Área destino *</label>
+          <select id="ni-destino" class="input w-full">
+            <option value="">Elige el área que atenderá</option>
+            ${AREAS.filter(a => a !== PANEL).map(a => `<option value="${a}">${a} – ${esc(NOMBRES_AREAS[a])}</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="label" for="ni-clasificacion">Clasificación de la información</label>
+          <select id="ni-clasificacion" class="input w-full">${CLASIFICACIONES.map(c => `<option ${c === 'Uso interno' ? 'selected' : ''}>${c}</option>`).join('')}</select>
+        </div>
       </div>
+      <p id="ni-ruta" class="rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-600"></p>
     </div>
-  `, 'md', `
+  `, 'lg', `
     <div class="flex justify-end gap-3">
       <button id="ni-cancel" class="btn-secondary">Cancelar</button>
-      <button id="ni-crear" class="btn-primary inline-flex items-center gap-1.5">${icon('save', 16)} Crear Informe</button>
+      <button id="ni-crear" class="btn-primary inline-flex items-center gap-1.5">${icon('save', 16)} Crear borrador</button>
     </div>
   `);
 
-  document.getElementById('ni-cancel').addEventListener('click', closeModal);
-  const proyecto = document.getElementById('ni-project');
-  const tituloInput = document.getElementById('ni-titulo');
+  const $ = id => document.getElementById(id);
+  const tipoActual = () => document.querySelector('input[name="ni-tipo"]:checked')?.value || 'INF';
+  const modalidad = () => document.querySelector('input[name="ni-modalidad"]:checked')?.value || 'general';
   let tituloSugerido = '';
-  proyecto.addEventListener('change', () => {
-    const seleccionado = _projects.find(p => String(p.id) === proyecto.value);
-    const sugerencia = seleccionado ? `Informe de estado del proyecto ${seleccionado.name}` : '';
-    if (!tituloInput.value.trim() || tituloInput.value === tituloSugerido) tituloInput.value = sugerencia;
+  const sugerir = () => {
+    const p = _projects.find(x => String(x.id) === $('ni-project').value);
+    const t = tipoActual();
+    const sugerencia = t === 'INF' && modalidad() === 'estado_proyecto' && p ? `Informe de estado del proyecto ${p.name}` : '';
+    if (!$('ni-titulo').value.trim() || $('ni-titulo').value === tituloSugerido) $('ni-titulo').value = sugerencia;
     tituloSugerido = sugerencia;
-  });
-  const create = document.getElementById('ni-crear');
-  create.addEventListener('click', async () => {
-    const titulo  = document.getElementById('ni-titulo').value.trim();
-    const projId  = document.getElementById('ni-project').value;
-    const fecha   = document.getElementById('ni-fecha').value;
+  };
+  const actualizar = () => {
+    const t = tipoActual();
+    const ep = t === 'INF' && modalidad() === 'estado_proyecto';
+    $('ni-modalidad-box').hidden = t !== 'INF';
+    $('ni-destino-box').hidden = !TIPOS_DOC[t].destino;
+    $('ni-project-opc').textContent = ep ? '(obligatorio)' : '(opcional)';
+    $('ni-ruta').innerHTML = `<strong>Código:</strong> <span class="font-mono">${esc(PANEL)}-${t}${t === 'FMT' ? '' : '-AAAA'}-Nº</span> (se asigna al emitir) · <strong>Ruta:</strong> ${esc(rutaTipo(t, PANEL))}`;
+    sugerir();
+  };
+  $('ni-tipos').addEventListener('change', actualizar);
+  $('ni-modalidad-box').addEventListener('change', actualizar);
+  $('ni-project').addEventListener('change', sugerir);
+  $('ni-cancel').addEventListener('click', closeModal);
+  actualizar();
 
-    if (!titulo) {
-      document.getElementById('ni-titulo').classList.add('border-red-500');
-      toast('El t\u00edtulo es obligatorio', 'error');
-      return;
-    }
+  const create = $('ni-crear');
+  create.addEventListener('click', async () => {
+    const tipo = tipoActual();
+    const plantilla = tipo === 'INF' ? modalidad() : 'general';
+    const titulo = $('ni-titulo').value.trim();
+    const projId = $('ni-project').value;
+    const destino = $('ni-destino').value;
+    if (!titulo) { $('ni-titulo').classList.add('border-red-500'); $('ni-titulo').focus(); toast('Escribe el título o asunto', 'error'); return; }
+    if (plantilla === 'estado_proyecto' && !projId) { $('ni-project').focus(); toast('El informe de estado necesita un proyecto', 'error'); return; }
+    if (TIPOS_DOC[tipo].destino && !destino) { $('ni-destino').focus(); toast('Elige el área destino de la solicitud', 'error'); return; }
 
     create.disabled = true;
     try {
-      const datos = { areas_participantes: AREAS_PREDETERMINADAS };
-      if (projId) Object.assign(datos, await leerProyectoParaInforme(projId));
+      const datos = { areas_participantes: plantilla === 'estado_proyecto' ? AREAS_PREDETERMINADAS : [] };
+      if (plantilla === 'estado_proyecto') Object.assign(datos, await leerProyectoParaInforme(projId));
+      if (tipo === 'MEM' || tipo === 'SOL') datos.asunto = titulo;
       if (!create.isConnected) return;
       const nuevo = await api.post('/informes-estado', {
-        titulo, project_id: projId || null, fecha_limite: fecha || null,
-        datos,
+        tipo_doc: tipo, plantilla, titulo, project_id: projId || null, fecha_limite: $('ni-fecha').value || null,
+        area_destino: destino || null, clasificacion: $('ni-clasificacion').value, datos,
       });
-      toast('Informe creado');
+      toast(`Borrador de ${nombreTipo(tipo).toLowerCase()} creado`);
       if (create.isConnected) {
         closeModal();
-        navigate(`/informes-estado/${nuevo.id}`);
+        navigate(`${BASE}/${nuevo.id}`);
       }
     } catch (e) {
       toast('Error al crear: ' + e.message, 'error');
@@ -475,7 +626,7 @@ async function renderDetalle(id) {
     _currentInforme = { ...informe, datos: informe.datos || {} };
     _projects = projects;
   } catch (e) {
-    app.innerHTML = `<p class="text-red-600 p-6">Error al cargar informe: ${esc(e.message)}</p>`;
+    app.innerHTML = `<p class="text-red-600 p-6">Error al cargar el documento: ${esc(e.message)}</p>`;
     return;
   }
 
@@ -487,18 +638,25 @@ async function renderDetalle(id) {
 
 function mountDetalle(inf, dat) {
   const app = document.querySelector('#main > .informes-page');
+  const tabs = tabsPara(inf);
+  if (!tabs.some(t => t.id === _tab)) _tab = 'portada';
+  const tipo = TIPOS_DOC[inf.tipo_doc] || TIPOS_DOC.INF;
+  const borrador = !inf.doc_id && inf.estado === 'borrador';
+  const antiguo = !inf.doc_id && inf.estado !== 'borrador';
+  const editable = inf.editable !== false;
 
   app.innerHTML = `
     <div class="sticky top-0 z-20 -mt-2 space-y-2 bg-gray-50 pt-2 pb-3">
     <header class="card flex flex-col justify-between gap-3 border-l-4 border-l-primary-500 px-3 py-3 sm:px-4 lg:flex-row lg:items-center">
       <div class="flex min-w-0 items-start gap-3">
-        <button id="btn-back" class="shrink-0 rounded-lg bg-gray-100 p-2 text-gray-600 hover:bg-gray-200" aria-label="Volver a informes" title="Volver a informes">
+        <button id="btn-back" class="shrink-0 rounded-lg bg-gray-100 p-2 text-gray-600 hover:bg-gray-200" aria-label="Volver a Documentación" title="Volver a Documentación">
           ${icon('arrow_back', 20)}
         </button>
         <div class="min-w-0">
           <div class="flex items-center gap-2 flex-wrap">
-            <span class="font-mono text-sm font-bold text-gray-700 bg-gray-100 px-2.5 py-0.5 rounded">${esc(inf.codigo)}</span>
-            ${stateBadge(inf.estado)}
+            <span class="inline-flex items-center gap-1 rounded bg-primary-50 px-2 py-0.5 text-xs font-semibold text-primary-700">${icon(tipo.icono, 14)} ${esc(nombreTipo(inf.tipo_doc))}${inf.detalle && !esEstadoProyecto(inf) ? ` · ${esc(inf.detalle)}` : ''}</span>
+            <span class="font-mono text-sm font-bold ${inf.codigo ? 'text-gray-700 bg-gray-100' : 'text-gray-500 border border-dashed border-gray-300'} px-2.5 py-0.5 rounded" title="${inf.codigo ? 'Código asignado por el servidor' : 'El número se asigna al emitir'}">${esc(codigoProvisional(inf))}</span>
+            ${stateBadge(inf)}
             <span class="text-xs text-gray-400">${fmtDate(inf.created_at)}</span>
           </div>
           <h1 id="informe-title" class="mt-1 line-clamp-2 break-words text-base font-bold leading-snug text-gray-900 sm:text-xl" title="${esc(inf.titulo)}">${esc(inf.titulo)}</h1>
@@ -506,15 +664,17 @@ function mountDetalle(inf, dat) {
         </div>
       </div>
       <div class="flex shrink-0 flex-wrap items-center gap-2">
-        ${inf.project_id ? `<button id="btn-importar-proyecto" class="btn-secondary whitespace-nowrap">${icon('sync', 16)} Completar desde proyecto</button>` : ''}
-        <button id="btn-estado" class="btn-secondary whitespace-nowrap">${icon('swap_horiz',16)} Cambiar estado</button>
-        <button id="btn-preview" class="btn-primary whitespace-nowrap">${icon('print',16)} Vista previa</button>
+        ${inf.project_id && esEstadoProyecto(inf) && editable ? `<button id="btn-importar-proyecto" class="btn-secondary whitespace-nowrap">${icon('sync', 16)} Completar desde proyecto</button>` : ''}
+        ${antiguo ? `<button id="btn-estado" class="btn-secondary whitespace-nowrap">${icon('swap_horiz',16)} Cambiar estado</button>` : ''}
+        <button id="btn-duplicar" class="btn-secondary whitespace-nowrap" title="Copiar el contenido en un borrador nuevo">${icon('content_copy',16)} Duplicar</button>
+        <button id="btn-preview" class="btn-secondary whitespace-nowrap">${icon('print',16)} Vista previa</button>
+        ${borrador && inf.puede_emitir !== false ? `<button id="btn-emitir" class="btn-primary whitespace-nowrap">${icon('send',16)} Emitir</button>` : ''}
         <span id="save-status" role="status" class="min-h-4 basis-full text-xs text-gray-500 lg:text-right"></span>
       </div>
     </header>
 
-    <nav class="card flex gap-1 overflow-x-auto p-1.5" aria-label="Secciones del informe">
-      ${TABS.map(t => `
+    <nav class="card flex gap-1 overflow-x-auto p-1.5" aria-label="Secciones del documento">
+      ${tabs.map(t => `
         <button data-tab="${t.id}" aria-pressed="${_tab === t.id}" class="tab-btn shrink-0 rounded-md px-3 py-2 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 aria-pressed:bg-primary-50 aria-pressed:text-primary-700">
           ${t.label}
         </button>`).join('')}
@@ -528,41 +688,38 @@ function mountDetalle(inf, dat) {
     </div>
     </div>
 
+    ${renderPanelRuta(inf)}
+
     <!-- Panel de tab -->
     <div id="tab-panel" class="card p-4 sm:p-6 overflow-x-auto">
       ${renderTab(_tab, inf, dat)}
     </div>
   `;
 
-  // Volver
   document.getElementById('btn-back').addEventListener('click', () => {
     flushAutosave();
-    navigate('/informes-estado');
+    navigate(BASE);
   });
 
-  // Cambiar tabs
   document.querySelectorAll('.tab-btn').forEach(btn => {
     btn.addEventListener('click', () => {
+      collectPortadaFields();
       _tab = btn.dataset.tab;
       const accionesBrechas = document.getElementById('acciones-brechas');
-      accionesBrechas.classList.toggle('hidden', _tab !== 'brechas');
-      accionesBrechas.classList.toggle('flex', _tab === 'brechas');
-      document.querySelectorAll('.tab-btn').forEach(b => {
-        const active = b.dataset.tab === _tab;
-        b.setAttribute('aria-pressed', String(active));
-      });
-      document.getElementById('tab-panel').innerHTML = renderTab(_tab, _currentInforme, _currentInforme.datos || {});
-      wireTab(_tab);
+      accionesBrechas.classList.toggle('hidden', _tab !== 'brechas' || !editable);
+      accionesBrechas.classList.toggle('flex', _tab === 'brechas' && editable);
+      document.querySelectorAll('.tab-btn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tab === _tab)));
+      pintarTab();
       document.getElementById('main').scrollTop = 0;
     });
   });
 
-  // Cambiar estado
-  document.getElementById('btn-estado').addEventListener('click', openCambiarEstadoModal);
-
-  // Preview
+  document.getElementById('btn-estado')?.addEventListener('click', openCambiarEstadoModal);
   document.getElementById('btn-preview').addEventListener('click', openPreview);
+  document.getElementById('btn-duplicar').addEventListener('click', e => { flushAutosave(); duplicarDocumento(inf.id, e.currentTarget); });
+  document.getElementById('btn-emitir')?.addEventListener('click', emitirDocumento);
   document.getElementById('btn-add-brecha').addEventListener('click', agregarBrecha);
+  wirePanelRuta(inf);
   const importar = document.getElementById('btn-importar-proyecto');
   importar?.addEventListener('click', async () => {
     importar.disabled = true;
@@ -571,8 +728,7 @@ function mountDetalle(inf, dat) {
       if (!importar.isConnected) return;
       collectPortadaFields();
       inf.datos = completarDesdeProyecto(inf.datos, origen);
-      document.getElementById('tab-panel').innerHTML = renderTab(_tab, inf, inf.datos);
-      wireTab(_tab);
+      pintarTab();
       scheduleAutosave();
       await flushAutosave();
     } catch (e) {
@@ -582,16 +738,178 @@ function mountDetalle(inf, dat) {
     }
   });
 
-  // Wire primer tab
+  if (!editable) document.getElementById('acciones-brechas').classList.replace('flex', 'hidden');
   wireTab(_tab);
+  aplicarBloqueo();
+}
+
+/* Repinta la pestaña actual y la vuelve a conectar */
+function pintarTab() {
+  const panel = document.getElementById('tab-panel');
+  if (!panel) return;
+  panel.innerHTML = renderTab(_tab, _currentInforme, _currentInforme.datos || {});
+  wireTab(_tab);
+  aplicarBloqueo();
+}
+
+/* Lo emitido (en ruta, aprobado…) se consulta pero no se edita: solo lectura */
+function aplicarBloqueo() {
+  const inf = _currentInforme;
+  if (!inf || inf.editable !== false) return;
+  const panel = document.getElementById('tab-panel');
+  panel.querySelectorAll('input, textarea, select').forEach(el => {
+    if (el.name === 'cita') return;
+    el.disabled = true;
+  });
+  panel.querySelectorAll('button').forEach(b => {
+    if (b.hasAttribute('data-copiar-figura')) return;
+    b.hidden = true;
+  });
+  panel.querySelectorAll('#figuras-form, [data-quitar-figura], [data-buscar-firma]').forEach(el => { el.hidden = true; });
+}
+
+// ==========================================================================
+// EMISIÓN Y RUTA (registro central de documentos)
+// ==========================================================================
+const VERBO_PASO = { CREA: 'Elaborado', REVISA: 'Revisa', APRUEBA: 'Aprueba', OBSERVA: 'Observó', RECHAZA: 'Rechazó', ARCHIVA: 'Archivó', ANULA: 'Anuló' };
+
+function rutaPrevista(inf, dat) {
+  const tipo = TIPOS_DOC[inf.tipo_doc] || {};
+  const area = inf.area || PANEL;
+  if (tipo.derivable || esEstadoProyecto(inf)) {
+    const revisoras = areasParticipantes(dat, inf).filter(a => a !== area && a !== 'ADG');
+    if (revisoras.length) return [`${area} crea`, ...revisoras.map(a => `${a} revisa`), `${inf.elevar_adg || area === 'ADG' ? 'ADG' : area} aprueba`].join(' → ');
+  }
+  if (tipo.destino) return `${area} crea → ${area} aprueba → ${inf.area_destino || 'área destino'} revisa`;
+  return rutaTipo(inf.tipo_doc, area);
+}
+
+function renderPanelRuta(inf) {
+  const dat = inf.datos || {};
+  if (!inf.doc_id) {
+    if (inf.estado !== 'borrador') return '';
+    return `<section class="card mb-3 flex flex-wrap items-center gap-3 border-l-4 border-l-amber-400 px-4 py-3 text-sm" aria-label="Ruta prevista">
+      <span class="text-amber-700" aria-hidden="true">${icon('edit_note', 20)}</span>
+      <p class="min-w-0 flex-1 text-gray-700"><strong>Borrador.</strong> Al emitir recibe el código <span class="font-mono">${esc(inf.area || PANEL)}-${esc(inf.tipo_doc)}</span> y sigue su ruta: <span id="ruta-prevista" class="font-medium">${esc(rutaPrevista(inf, dat))}</span>.</p>
+    </section>`;
+  }
+  const ruta = inf.ruta || [];
+  const ronda = Math.max(1, ...ruta.map(p => p.ronda || 1));
+  const pendiente = ruta.find(p => p.ronda === ronda && p.planificado && !p.fecha);
+  const estado = inf.doc_estado;
+  const observaciones = ruta.filter(p => ['OBSERVA', 'RECHAZA'].includes(p.accion) && p.comentario);
+  const esCreador = String(inf.creado_por_usuario || '').toLowerCase() === String(inf.usuario_actual || '').toLowerCase();
+  const pasos = ruta.filter(p => p.planificado || ['CREA', 'OBSERVA', 'RECHAZA', 'ARCHIVA', 'ANULA'].includes(p.accion));
+  return `<section class="card mb-3 px-4 py-3" aria-labelledby="titulo-ruta">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 id="titulo-ruta" class="flex items-center gap-2 text-sm font-semibold text-gray-900">${icon('alt_route', 18)} Ruta del documento</h2>
+      <div class="flex flex-wrap gap-2" id="acciones-ruta">
+        ${estado === 'EN RUTA' && pendiente ? (pendiente.accion === 'REVISA'
+          ? `<button class="btn-primary text-sm" data-ruta="REVISA">${icon('task_alt', 16)} Revisado</button>`
+          : `<button class="btn-primary text-sm" data-ruta="APRUEBA">${icon('verified', 16)} Aprobar</button>`) : ''}
+        ${estado === 'EN RUTA' && pendiente ? `<button class="btn-secondary text-sm" data-ruta="OBSERVA">${icon('feedback', 16)} Observar</button>` : ''}
+        ${estado === 'EN RUTA' && pendiente?.accion === 'APRUEBA' ? `<button class="btn-secondary text-sm text-red-700" data-ruta="RECHAZA">${icon('block', 16)} Rechazar</button>` : ''}
+        ${estado === 'OBSERVADO' && esCreador ? `<button class="btn-primary text-sm" data-ruta="REENVIAR">${icon('send', 16)} Corregido: reenviar</button>` : ''}
+        ${estado === 'APROBADO' ? `<button class="btn-secondary text-sm" data-ruta="ARCHIVA">${icon('archive', 16)} Archivar</button>` : ''}
+        ${!['ANULADO', 'RECHAZADO'].includes(estado) ? `<button class="btn-secondary text-sm text-red-700" data-ruta="ANULAR">${icon('cancel', 16)} Anular</button>` : ''}
+      </div>
+    </div>
+    <ol class="mt-3 flex flex-wrap items-stretch gap-2 text-xs">
+      ${pasos.map(p => {
+        const hecho = !!p.fecha;
+        const actual = p === pendiente;
+        const malo = ['OBSERVA', 'RECHAZA', 'ANULA'].includes(p.accion);
+        return `<li class="min-w-36 rounded-lg border px-3 py-2 ${actual ? 'border-amber-400 bg-amber-50' : malo ? 'border-orange-300 bg-orange-50' : hecho ? 'border-emerald-200 bg-emerald-50' : 'border-gray-200 bg-white'}">
+          <p class="font-semibold text-gray-900">${esc(p.area)} · ${esc(VERBO_PASO[p.accion] || p.accion)}${p.nivel_min ? ` <span class="font-normal text-gray-500">(N${p.nivel_min}+)</span>` : ''}</p>
+          <p class="text-gray-600">${hecho ? `${esc(p.usuario_nombre || p.usuario || '')} · ${fmtDateTime(p.fecha)}` : actual ? 'Le toca ahora' : 'Pendiente'}</p>
+          ${p.motivo ? `<p class="text-gray-500 italic">${esc(p.motivo)}</p>` : ''}
+        </li>`;
+      }).join('<li aria-hidden="true" class="self-center text-gray-400">→</li>')}
+    </ol>
+    ${observaciones.length ? `<div class="mt-3 space-y-1 rounded-lg border border-orange-200 bg-orange-50 p-3 text-sm">
+      <p class="font-semibold text-orange-900">Observaciones recibidas</p>
+      ${observaciones.map(o => `<p class="text-orange-900"><strong>${esc(o.area)}</strong> · ${esc(o.usuario_nombre || o.usuario || '')}: ${esc(o.comentario)}</p>`).join('')}
+      ${estado === 'OBSERVADO' ? '<p class="text-xs text-orange-800">El documento volvió a quien lo creó: corrígelo y pulsa «Corregido: reenviar». Conserva su código.</p>' : ''}
+    </div>` : ''}
+    ${estado === 'ANULADO' ? `<p class="mt-3 text-sm text-gray-600"><strong>Anulado:</strong> ${esc(inf.motivo_anulacion || '')}${inf.reemplazado_por ? ` · reemplazado por ${esc(inf.reemplazado_por)}` : ''}</p>` : ''}
+  </section>`;
+}
+
+function wirePanelRuta(inf) {
+  const acciones = document.getElementById('acciones-ruta');
+  if (!acciones) return;
+  acciones.addEventListener('click', async e => {
+    const boton = e.target.closest('[data-ruta]');
+    if (!boton) return;
+    const accion = boton.dataset.ruta;
+    const codigo = encodeURIComponent(inf.codigo);
+    let comentario = null;
+    try {
+      if (accion === 'OBSERVA' || accion === 'RECHAZA') {
+        comentario = await pedirMotivo(accion === 'OBSERVA' ? 'Escribe la observación. El documento volverá a quien lo creó para corregirlo.' : 'Escribe el motivo del rechazo. El número queda registrado y no se reutiliza.',
+          { title: accion === 'OBSERVA' ? 'Observar documento' : 'Rechazar documento', confirmLabel: accion === 'OBSERVA' ? 'Observar' : 'Rechazar' });
+        if (!comentario) return;
+      }
+      if (accion === 'ANULAR') {
+        const motivo = await pedirMotivo(`Se anulará <strong>${esc(inf.codigo)}</strong>. Su número queda en el registro y no se reutiliza.`, { title: 'Anular documento', confirmLabel: 'Anular' });
+        if (!motivo) return;
+        boton.disabled = true;
+        await api.post(`/documentos/${codigo}/anular`, { motivo });
+        toast('Documento anulado');
+      } else if (accion === 'REENVIAR') {
+        boton.disabled = true;
+        await flushAutosave();
+        await api.post(`/documentos/${codigo}/reenviar`, { comentario: 'Corregido y reenviado' });
+        toast('Documento reenviado a su ruta');
+      } else {
+        if (['REVISA', 'APRUEBA', 'ARCHIVA'].includes(accion)) {
+          const ok = await confirmModal(`¿${accion === 'REVISA' ? 'Marcar como revisado' : accion === 'APRUEBA' ? 'Aprobar' : 'Archivar'} <strong>${esc(inf.codigo)}</strong>?`,
+            { title: 'Confirmar', confirmLabel: accion === 'REVISA' ? 'Revisado' : accion === 'APRUEBA' ? 'Aprobar' : 'Archivar', danger: false });
+          if (!ok) return;
+        }
+        boton.disabled = true;
+        await api.post(`/documentos/${codigo}/ruta`, { accion, comentario });
+        toast('Ruta actualizada');
+      }
+      renderDetalle(inf.id);
+    } catch (err) {
+      toast(err.message, 'error');
+      if (boton.isConnected) boton.disabled = false;
+    }
+  });
+}
+
+async function emitirDocumento() {
+  const inf = _currentInforme;
+  collectPortadaFields();
+  const dat = inf.datos || {};
+  const tipo = TIPOS_DOC[inf.tipo_doc] || {};
+  if (tipo.destino && !inf.area_destino) { toast('Elige el área destino en Portada antes de emitir', 'error'); return; }
+  const ok = await confirmModal(
+    `Se asignará el código <strong>${esc(inf.area || PANEL)}-${esc(inf.tipo_doc)}${inf.tipo_doc === 'FMT' ? '' : '-' + new Date().getFullYear()}-…</strong> y el documento seguirá su ruta:<br><span class="text-sm">${esc(rutaPrevista(inf, dat))}</span>.<br><br>Después de emitir no se edita (salvo que lo observen). ¿Emitir ahora?`,
+    { title: `Emitir ${nombreTipo(inf.tipo_doc).toLowerCase()}`, confirmLabel: 'Emitir', danger: false }
+  );
+  if (!ok) return;
+  const boton = document.getElementById('btn-emitir');
+  if (boton) boton.disabled = true;
+  try {
+    await flushAutosave();
+    const emitido = await api.post(`/informes-estado/${encodeURIComponent(inf.id)}/emitir`, { elevar_adg: !!inf.elevar_adg });
+    toast(`Emitido con el código ${emitido.codigo}`);
+    renderDetalle(inf.id);
+  } catch (e) {
+    toast('No se pudo emitir: ' + e.message, 'error');
+    if (boton?.isConnected) boton.disabled = false;
+  }
 }
 
 // ==========================================================================
 // RENDER DE TABS
 // ==========================================================================
 function renderTab(tab, inf, dat) {
+  if (esPestanaPlantilla(inf, tab)) return renderPestana(inf.tipo_doc, tab, dat);
   switch (tab) {
-    case 'portada':       return renderTabPortada(inf, dat);
+    case 'portada':       return esEstadoProyecto(inf) ? renderTabPortada(inf, dat) : renderPortadaGenerica(inf, dat);
     case 'componentes':   return renderTabComponentes(dat);
     case 'estado':        return renderTabEstado(dat);
     case 'rf':            return renderTabRF(dat);
@@ -606,8 +924,126 @@ function renderTab(tab, inf, dat) {
 }
 
 // -- Tab: Portada ------------------------------------------------------------
-function areasParticipantes(dat) {
-  return dat.areas_participantes ?? AREAS_PREDETERMINADAS;
+function areasParticipantes(dat, inf = _currentInforme) {
+  return dat.areas_participantes ?? (inf && !esEstadoProyecto(inf) ? [] : AREAS_PREDETERMINADAS);
+}
+
+/* Portada común de los documentos que no son informe de estado de proyecto */
+function renderPortadaGenerica(inf, dat) {
+  const tipo = TIPOS_DOC[inf.tipo_doc] || {};
+  const seleccionadas = areasParticipantes(dat, inf);
+  const emisora = inf.area || PANEL;
+  const opcionesProyecto = _projects.map(p => `<option value="${esc(p.id)}" ${String(p.id) === String(inf.project_id) ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  return `
+    <h2 class="text-lg font-bold text-gray-900 mb-5">Portada · ${esc(nombreTipo(inf.tipo_doc))}</h2>
+    <section class="rounded-xl border border-gray-200 p-4 sm:p-5 mb-4" aria-labelledby="portada-identificacion">
+      <h3 id="portada-identificacion" class="font-semibold text-gray-900 mb-4">Identificación</h3>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="md:col-span-2">
+          <label class="label" for="f-titulo">Título o asunto</label>
+          <input id="f-titulo" class="input w-full" maxlength="300" value="${esc(inf.titulo)}" />
+        </div>
+        <div>
+          <label class="label" for="f-detalle">Detalle (subtipo)</label>
+          <input id="f-detalle" class="input w-full" maxlength="120" list="f-detalle-opciones" value="${esc(inf.detalle || '')}" placeholder="Ej. ${esc((tipo.detalles || [''])[0])}" />
+          <datalist id="f-detalle-opciones">${(tipo.detalles || []).map(d => `<option value="${esc(d)}"></option>`).join('')}</datalist>
+          <p class="mt-1 text-xs text-gray-500">Va aparte del código, como indica la norma de codificación.</p>
+        </div>
+        <div>
+          <label class="label" for="f-version">Versión</label>
+          <input id="f-version" class="input w-full" value="${esc(inf.version || '1.0')}" />
+        </div>
+        <div>
+          <label class="label" for="f-dirigido-a">Dirigido a</label>
+          <input id="f-dirigido-a" class="input w-full" value="${esc(dat.dirigido_a ?? (emisora === 'ADG' ? 'Gerencia General (GG)' : 'Alta Dirección Gerencial (ADG)'))}" />
+        </div>
+        <div>
+          <label class="label" for="f-ubicacion">Ubicación</label>
+          <input id="f-ubicacion" class="input w-full" value="${esc(dat.ubicacion || 'Lima, Perú')}" />
+        </div>
+        <div>
+          <label class="label" for="f-fecha-emision">Fecha del documento</label>
+          <input id="f-fecha-emision" type="date" class="input w-full" value="${inf.fecha_emision ? String(inf.fecha_emision).slice(0,10) : ''}" />
+          <p class="mt-1 text-xs text-gray-500">Si queda vacía, se usa la fecha de emisión.</p>
+        </div>
+        <div>
+          <label class="label" for="f-fecha-limite">Fecha límite de respuesta</label>
+          <input id="f-fecha-limite" type="date" class="input w-full" value="${inf.fecha_limite ? String(inf.fecha_limite).slice(0,10) : ''}" />
+        </div>
+        <div>
+          <label class="label" for="f-proyecto">Proyecto vinculado (opcional)</label>
+          <select id="f-proyecto" class="input w-full">
+            <option value="">— Sin proyecto: documento interno o de estrategia —</option>
+            ${opcionesProyecto}
+          </select>
+        </div>
+        <div>
+          <label class="label" for="f-clasificacion">Clasificación de la información</label>
+          <select id="f-clasificacion" class="input w-full">${CLASIFICACIONES.map(c => `<option ${c === (inf.clasificacion || 'Uso interno') ? 'selected' : ''}>${c}</option>`).join('')}</select>
+          <p class="mt-1 text-xs text-gray-500">ISO/IEC 27001 · control 5.12. Se imprime en el membrete.</p>
+        </div>
+        <div>
+          <label class="label" for="f-referencia">Documento de referencia</label>
+          <input id="f-referencia" class="input w-full font-mono" maxlength="40" value="${esc(inf.referencia || '')}" placeholder="Ej. ADG-INF-2026-004" />
+        </div>
+        ${tipo.destino ? `<div>
+          <label class="label" for="f-area-destino">Área destino *</label>
+          <select id="f-area-destino" class="input w-full">
+            <option value="">Elige el área que atenderá</option>
+            ${AREAS.filter(a => a !== emisora).map(a => `<option value="${a}" ${inf.area_destino === a ? 'selected' : ''}>${a} – ${esc(NOMBRES_AREAS[a])}</option>`).join('')}
+          </select>
+        </div>` : ''}
+      </div>
+    </section>
+    ${tipo.derivable ? `<fieldset id="f-areas" class="min-w-0 rounded-xl border border-gray-200 p-4 sm:p-5 mb-4">
+      <legend class="px-2 font-semibold text-gray-900">Derivación: áreas participantes</legend>
+      <p class="mb-3 text-sm text-gray-600">Cada área marcada revisa el documento en su ruta (en este orden) y deja sus observaciones y firma. Si no marcas ninguna, sigue la ruta por defecto del tipo.</p>
+      <div class="flex flex-wrap gap-2">
+        ${AREAS.filter(a => a !== emisora).map(area => `
+          <label class="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700" title="${esc(NOMBRES_AREAS[area])}">
+            <input type="checkbox" class="h-4 w-4 accent-blue-600" value="${esc(area)}" ${seleccionadas.includes(area) ? 'checked' : ''} />
+            ${esc(area)}
+          </label>`).join('')}
+      </div>
+      ${tipo.elevable && emisora !== 'ADG' ? `<label class="mt-3 inline-flex items-center gap-2 text-sm text-gray-700"><input id="f-elevar" type="checkbox" class="h-4 w-4 accent-blue-600" ${inf.elevar_adg ? 'checked' : ''} /> Elevar a la Alta Dirección (ADG aprueba al final)</label>` : ''}
+    </fieldset>` : ''}
+    <p class="mb-4 rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-600"><strong>Ruta:</strong> <span id="portada-ruta">${esc(rutaPrevista(inf, dat))}</span></p>
+
+    <section id="firmas-documento" class="mt-6 space-y-4" aria-labelledby="firmas-titulo">
+      <h3 id="firmas-titulo" class="font-semibold text-gray-900">Firmas del documento</h3>
+      <div class="grid gap-3 md:grid-cols-2">
+        <div class="rounded-xl border border-gray-200 p-4">
+          <p class="label">Elaborado por</p>
+          <p class="font-medium text-gray-900">${esc(inf.elaborado_nombre || 'Sin autor registrado')}</p>
+        </div>
+        <div class="rounded-xl border border-gray-200 p-4">
+          ${selectorUsuarioFirma('f-envio-firma', 'Responsable de enviar el documento final a firma', dat.responsable_envio_firma)}
+        </div>
+      </div>
+      ${tipo.derivable ? `<div>
+        <h4 class="label">Revisión y firma por área</h4>
+        <div id="firmas-areas">${renderFirmasAreas(inf, dat)}</div>
+      </div>` : ''}
+    </section>`;
+}
+
+function wirePortadaGenerica() {
+  ['f-titulo', 'f-detalle', 'f-version', 'f-dirigido-a', 'f-ubicacion', 'f-fecha-emision', 'f-fecha-limite', 'f-referencia']
+    .forEach(id => document.getElementById(id)?.addEventListener('input', () => scheduleAutosave()));
+  ['f-proyecto', 'f-clasificacion', 'f-area-destino', 'f-elevar']
+    .forEach(id => document.getElementById(id)?.addEventListener('change', () => { scheduleAutosave(); actualizarRutaPortada(); }));
+  wireFirmasDocumento();
+  document.getElementById('f-areas')?.addEventListener('change', () => {
+    scheduleAutosave();
+    const firmas = document.getElementById('firmas-areas');
+    if (firmas) firmas.innerHTML = renderFirmasAreas(_currentInforme, _currentInforme.datos);
+    actualizarRutaPortada();
+  });
+}
+
+function actualizarRutaPortada() {
+  const texto = rutaPrevista(_currentInforme, _currentInforme.datos || {});
+  ['portada-ruta', 'ruta-prevista'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = texto; });
 }
 
 function renderProyectoOrigen(proyecto) {
@@ -988,13 +1424,8 @@ function rowRNF(r, i) {
 }
 
 // -- Tab: Observaciones ------------------------------------------------------
-const NOMBRES_AREAS_OBSERVACIONES = {
-  OTI: 'Jefatura de Tecnolog\u00edas de Informaci\u00f3n',
-  ODN: 'Oficina de Desarrollo de Negocios',
-  OPP: 'Oficina de Planeamiento y Presupuesto',
-  ADG: 'Alta Direcci\u00f3n Gerencial',
-  GG: 'Gerencia General',
-};
+// Nombres completos del catálogo de áreas (CODIFICACION.md §3)
+const NOMBRES_AREAS_OBSERVACIONES = NOMBRES_AREAS;
 
 function nombreAreaObservaciones(area) {
   return Object.hasOwn(NOMBRES_AREAS_OBSERVACIONES, area)
@@ -1010,7 +1441,7 @@ function observacionArea(dat, area) {
 }
 
 function renderTabObservaciones(dat) {
-  const areas = areasParticipantes(dat);
+  const areas = areasObservacion(_currentInforme, dat);
   return `
     <h2 class="text-base font-bold text-gray-800 mb-4 pb-2 border-b">Observaciones por \u00c1rea</h2>
     <div id="observaciones-areas" class="space-y-4">
@@ -1159,8 +1590,12 @@ function renderTabConclusiones(inf, dat) {
 // WIRE TABS (eventos interactivos)
 // ==========================================================================
 function wireTab(tab) {
+  if (esPestanaPlantilla(_currentInforme, tab)) {
+    const inf = _currentInforme;
+    return wirePestana(inf.tipo_doc, tab, inf.datos, scheduleAutosave, pintarTab);
+  }
   switch (tab) {
-    case 'portada':       wirePortada(); break;
+    case 'portada':       esEstadoProyecto(_currentInforme) ? wirePortada() : wirePortadaGenerica(); break;
     case 'componentes':   wireComponentes(); break;
     case 'estado':        wireEstado(); break;
     case 'rf':            wireRF(); break;
@@ -1894,6 +2329,17 @@ function collectPortadaFields() {
   const lineas = document.getElementById('f-lineas');
   if (lineas) dat.lineas_codigo = lineas.value && lineas.validity.valid ? lineas.valueAsNumber : null;
   if (get('f-resumen') !== null) dat.resumen_ejecutivo = get('f-resumen');
+  // Portada común (documentos que no son informe de estado de proyecto)
+  if (get('f-detalle') !== null) _currentInforme.detalle = get('f-detalle');
+  if (get('f-proyecto') !== null) {
+    _currentInforme.project_id = get('f-proyecto') || null;
+    _currentInforme.project_name = _projects.find(p => String(p.id) === String(_currentInforme.project_id))?.name || null;
+  }
+  if (get('f-clasificacion') !== null) _currentInforme.clasificacion = get('f-clasificacion');
+  if (get('f-referencia') !== null) _currentInforme.referencia = get('f-referencia').trim().toUpperCase() || null;
+  if (get('f-area-destino') !== null) _currentInforme.area_destino = get('f-area-destino') || null;
+  const elevar = document.getElementById('f-elevar');
+  if (elevar) _currentInforme.elevar_adg = elevar.checked;
 
   _currentInforme.datos = dat;
 }
@@ -1906,6 +2352,14 @@ function buildPayload() {
     fecha_emision:   inf.fecha_emision || null,
     fecha_limite:    inf.fecha_limite  || null,
     datos:           inf.datos || {},
+    ...(esEstadoProyecto(inf) ? {} : {
+      detalle:       inf.detalle || '',
+      project_id:    inf.project_id || null,
+      clasificacion: inf.clasificacion || 'Uso interno',
+      referencia:    inf.referencia || null,
+      area_destino:  inf.area_destino || null,
+      elevar_adg:    !!inf.elevar_adg,
+    }),
   };
 }
 
@@ -1951,7 +2405,7 @@ function openCambiarEstadoModal() {
         informe.estado = e;
         toast(`Estado cambiado a: ${ESTADOS_INFORME[e].label}`);
         if (btn.isConnected) closeModal();
-        if (_currentInforme === informe && location.hash === `#/informes-estado/${informe.id}`) {
+        if (_currentInforme === informe && [`#${BASE}/${informe.id}`, `#/informes-estado/${informe.id}`].includes(location.hash)) {
           mountDetalle(informe, informe.datos);
         }
       } catch (err) {
@@ -2192,7 +2646,7 @@ async function openPreview() {
   }
   if (!boton.isConnected) return;
   showModal(
-    `${esc(inf.codigo)} \u2013 Vista previa`,
+    `${esc(codigoImpreso(inf))} – Vista previa`,
     buildPreviewHTML(inf, dat, figuras, errorAnexos),
     '2xl',
     `<div class="flex justify-end">
@@ -2250,7 +2704,7 @@ function imagenMembreteImpreso(inf, { titulo, areas, version, fecha }) {
   dibujo.fillText(areas, 346, 63, 314);
 
   dibujo.textAlign = 'left';
-  const registro = [['C\u00f3digo', inf.codigo], ['Versi\u00f3n', version], ['Fecha', fecha]];
+  const registro = [['Código', codigoImpreso(inf)], ['Versión', version], ['Fecha', fecha]];
   registro.forEach(([etiqueta, valor], indice) => {
     const y = 14 + indice * 13;
     dibujo.fillStyle = '#172334';
@@ -2262,7 +2716,7 @@ function imagenMembreteImpreso(inf, { titulo, areas, version, fecha }) {
   });
   dibujo.fillStyle = '#a24500';
   dibujo.font = 'bold 11px Arial';
-  dibujo.fillText('Uso restringido', 518, 63);
+  dibujo.fillText(restriccion(inf), 518, 63);
   return lienzo.toDataURL('image/png');
 }
 
@@ -2287,7 +2741,7 @@ function imprimirInforme(inf, dat) {
   ` : `
     @top-center { content: ${cssTexto(['QUBIRA S.A.C.', titulo, areas].join('\n'))}; }
     @top-right { content: ${cssTexto([
-      'C\u00f3digo: ' + (inf.codigo || ''), 'Versi\u00f3n: ' + version, 'Fecha: ' + fecha, 'Uso restringido',
+      'Código: ' + codigoImpreso(inf), 'Versión: ' + version, 'Fecha: ' + fecha, restriccion(inf),
     ].join('\n'))}; }
   `;
   estilo.textContent = `@page qubira-informe {
@@ -2310,14 +2764,21 @@ function imprimirInforme(inf, dat) {
   }
 }
 
+const codigoImpreso = inf => inf.codigo || 'BORRADOR (sin código)';
+const restriccion = inf => (esEstadoProyecto(inf) ? 'Uso restringido' : (inf.clasificacion || 'Uso interno'));
+
 function datosMembrete(inf, dat) {
   const proyecto = inf.project_name || dat.proyecto_origen?.nombre;
-  return {
-    titulo: proyecto ? `Informe de estado \u2013 Proyecto ${proyecto}` : 'Informe de estado',
-    areas: areasParticipantes(dat).join(' \u00b7 '),
+  const comun = {
     version: String(inf.version || '1.0').replace(/\s+/g, ' ').slice(0, 24),
     fecha: fmtDate(inf.fecha_emision?.slice(0, 10) || inf.created_at),
   };
+  if (esEstadoProyecto(inf)) {
+    return { ...comun, titulo: proyecto ? `Informe de estado – Proyecto ${proyecto}` : 'Informe de estado', areas: areasParticipantes(dat).join(' · ') };
+  }
+  const titulo = [nombreTipo(inf.tipo_doc), inf.detalle, proyecto ? `Proyecto ${proyecto}` : ''].filter(Boolean).join(' – ');
+  const areas = [...new Set([inf.area || PANEL, ...areasObservacion(inf, dat)])].join(' · ');
+  return { ...comun, titulo, areas };
 }
 
 async function cargarImagenesVistaPrevia(inf, vista) {
@@ -2388,7 +2849,7 @@ function renderTablaPortada(inf, dat) {
     ['Sitio publicado', dat.url_sitio_publicado || inf.project_url],
     ['Ubicaci\u00f3n', dat.ubicacion || 'Lima, Per\u00fa'],
     ['Fecha', fecha],
-    ['C\u00f3digo', inf.codigo],
+    ['Código', codigoImpreso(inf)],
     ['Versi\u00f3n', inf.version || '1.0'],
     ['Tecnolog\u00edas', dat.tecnologias_usadas],
     ['L\u00edneas de c\u00f3digo', dat.lineas_codigo],
@@ -2413,6 +2874,7 @@ function renderLineaFirma(inf, dat, area) {
 }
 
 function buildPreviewHTML(inf, dat, figuras = [], errorAnexos = false) {
+  if (!esEstadoProyecto(inf)) return buildPreviewGenerico(inf, dat, figuras, errorAnexos);
   const numeros = new Set(figuras.map(figura => Number(figura.numero)));
   const citar = texto => esc(texto).replace(/\[\[figura:(\d+)\]\]/gi, (_, n) => numeros.has(Number(n))
     ? `<button type="button" class="text-primary-700 underline" data-cita-figura="${Number(n)}">Figura ${Number(n)}</button>`
@@ -2451,11 +2913,11 @@ function buildPreviewHTML(inf, dat, figuras = [], errorAnexos = false) {
         </div>
         <div class="informe-membrete-registro">
           <dl>
-            <div><dt>C\u00f3digo:</dt><dd>${esc(inf.codigo)}</dd></div>
+            <div><dt>Código:</dt><dd>${esc(codigoImpreso(inf))}</dd></div>
             <div><dt>Versi\u00f3n:</dt><dd>${esc(version)}</dd></div>
             <div><dt>Fecha:</dt><dd>${esc(fecha)}</dd></div>
           </dl>
-          <p class="informe-membrete-restriccion">Uso restringido</p>
+          <p class="informe-membrete-restriccion">${esc(restriccion(inf))}</p>
         </div>
       </header>
 
@@ -2605,6 +3067,134 @@ function buildPreviewHTML(inf, dat, figuras = [], errorAnexos = false) {
       <footer class="informe-pie-vista">
         <span>QUBIRA S.A.C. \u00b7 Lima, Per\u00fa \u00b7 qubira.vercel.app \u00b7 Technology \u00b7 Innovation \u00b7 Development</span>
         <span>Versi\u00f3n ${esc(version)}</span>
+      </footer>
+    </div>`;
+}
+
+/* Vista previa e impresión de los documentos que no son informe de estado de proyecto.
+   Membrete común, portada con los datos de identificación, contenido de la plantilla
+   numerado, observaciones por área, firmas tomadas de la ruta real (CODIFICACION.md §11)
+   y línea de ruta solo en documentos internos. */
+function buildPreviewGenerico(inf, dat, figuras = [], errorAnexos = false) {
+  const numeros = new Set(figuras.map(figura => Number(figura.numero)));
+  const citar = texto => esc(texto).replace(/\[\[figura:(\d+)\]\]/gi, (_, n) => numeros.has(Number(n))
+    ? `<button type="button" class="text-primary-700 underline" data-cita-figura="${Number(n)}">Figura ${Number(n)}</button>`
+    : `Figura ${Number(n)}`);
+  const tipo = TIPOS_DOC[inf.tipo_doc] || {};
+  const { titulo, areas, version, fecha } = datosMembrete(inf, dat);
+  const emisora = inf.area || PANEL;
+  const participantes = areasObservacion(inf, dat);
+  const observaciones = participantes.map(area => ({ area, texto: observacionArea(dat, area) })).filter(({ texto }) => texto.trim());
+  const proyecto = inf.project_name ? `${inf.project_name}${inf.project_code ? ` (${inf.project_code})` : ''}` : '';
+  const filas = [
+    ['Tipo de documento', [nombreTipo(inf.tipo_doc), inf.detalle].filter(Boolean).join(' – ')],
+    ['Área emisora', nombreAreaObservaciones(emisora)],
+    ['Dirigido a', dat.dirigido_a],
+    ...(inf.tipo_doc === 'MEM' && dat.destinatarios?.length ? [['Para', dat.destinatarios.map(nombreAreaObservaciones).join('\n')]] : []),
+    ...(tipo.destino ? [['Área destino', inf.area_destino ? nombreAreaObservaciones(inf.area_destino) : '']] : []),
+    ...(tipo.derivable && participantes.length ? [['Áreas participantes', participantes.map(nombreAreaObservaciones).join('\n')]] : []),
+    ['Asunto', dat.asunto || inf.titulo],
+    ['Proyecto', proyecto || 'No aplica (documento interno)'],
+    ['Referencia', inf.referencia],
+    ['Clasificación', inf.clasificacion || 'Uso interno'],
+    ['Fecha', fecha],
+    ['Fecha límite de respuesta', inf.fecha_limite ? fmtDate(String(inf.fecha_limite).slice(0, 10)) : ''],
+    ['Código', codigoImpreso(inf)],
+    ['Versión', inf.version || '1.0'],
+  ].filter(([, v]) => v !== '' && v != null);
+
+  const contenido = previewContenido(inf.tipo_doc, dat, citar, 1);
+  let n = contenido.siguiente;
+  const bloqueObservaciones = observaciones.length ? `
+    <div>
+      <h2 class="font-bold text-sm uppercase border-b border-gray-300 pb-1 mb-3">${n++}. Observaciones por área</h2>
+      ${observaciones.map(({ area, texto }) => `<div class="mb-3">
+        <p class="font-semibold text-xs text-gray-600 mb-1">${esc(nombreAreaObservaciones(area))}</p>
+        <p class="text-sm leading-relaxed whitespace-pre-line">${citar(texto)}</p>
+      </div>`).join('')}
+    </div>` : '';
+
+  // Firmas: pasos reales de la ruta (quién, cargo, acción, fecha); si aún no hay ruta, líneas por área
+  const pasosFirmados = (inf.ruta || []).filter(p => p.fecha && ['CREA', 'REVISA', 'APRUEBA'].includes(p.accion) && p.planificado !== false || (p.accion === 'CREA' && p.fecha));
+  const vistos = new Set();
+  const firmas = pasosFirmados.filter(p => { const k = `${p.accion}|${p.area}|${p.usuario}`; if (vistos.has(k)) return false; vistos.add(k); return true; });
+  const rol = { CREA: 'Elaborado por', REVISA: 'Revisado por', APRUEBA: 'Aprobado por' };
+  const lineasFirma = firmas.length
+    ? firmas.map(p => `<div class="informe-portada-firma">
+        <p class="informe-portada-rol">${rol[p.accion]}</p>
+        <div class="informe-portada-linea"></div>
+        <p class="informe-portada-area">${esc(p.area)}</p>
+        <p class="informe-portada-nombre">${esc(p.usuario_nombre || p.usuario || '')}</p>
+        ${p.usuario_cargo ? `<p class="text-[10px] text-gray-500">${esc(p.usuario_cargo)}</p>` : ''}
+        <p class="text-[10px] text-gray-500">${esc(fmtDateTime(p.fecha))}</p>
+      </div>`).join('')
+    : [emisora, ...(tipo.derivable ? participantes.filter(a => a !== emisora) : [])].map((area, i) => `<div class="informe-portada-firma">
+        <p class="informe-portada-rol">${i === 0 ? 'Elaborado por' : 'Revisado por'}</p>
+        <div class="informe-portada-linea"></div>
+        <p class="informe-portada-area">${esc(area)}</p>
+        <p class="informe-portada-nombre">${esc(i === 0 ? (inf.elaborado_nombre || '') : (responsableFirma(inf, dat, area) || ''))}</p>
+      </div>`).join('');
+  const lineaRuta = !tipo.externo ? `<p class="text-xs text-gray-600"><strong>Ruta:</strong> ${esc(inf.doc_id
+    ? (inf.ruta || []).filter(p => p.planificado || p.accion === 'CREA').filter((p, i, a) => a.findIndex(x => x.area === p.area && x.accion === p.accion) === i)
+        .map(p => `${p.area} ${{ CREA: 'crea', REVISA: 'revisa', APRUEBA: 'aprueba' }[p.accion] || p.accion.toLowerCase()}`).join(' → ')
+    : rutaPrevista(inf, dat))}</p>` : '';
+  const leyendas = [
+    inf.doc_estado === 'ANULADO' ? `Anulado${inf.reemplazado_por ? ` – reemplazado por ${inf.reemplazado_por}` : ''}` : '',
+    inf.referencia ? `${inf.detalle === 'Adenda' ? 'Adenda de' : 'Referencia:'} ${inf.referencia}` : '',
+  ].filter(Boolean);
+
+  return `
+    <div class="max-w-3xl mx-auto font-sans text-sm text-gray-800 space-y-6" id="preview-content">
+      <header class="informe-membrete">
+        <div class="informe-membrete-logo">
+          <img src="/css/qubira-membrete.png" alt="Qubira" />
+        </div>
+        <div class="informe-membrete-centro">
+          <div class="informe-membrete-titulo">
+            <strong>QUBIRA S.A.C.</strong>
+            <div>${esc(titulo)}</div>
+          </div>
+          <p class="informe-membrete-areas">${esc(areas)}</p>
+        </div>
+        <div class="informe-membrete-registro">
+          <dl>
+            <div><dt>Código:</dt><dd>${esc(codigoImpreso(inf))}</dd></div>
+            <div><dt>Versión:</dt><dd>${esc(version)}</dd></div>
+            <div><dt>Fecha:</dt><dd>${esc(fecha)}</dd></div>
+          </dl>
+          <p class="informe-membrete-restriccion">${esc(restriccion(inf))}</p>
+        </div>
+      </header>
+
+      ${!inf.codigo ? '<p class="rounded-lg border border-dashed border-amber-400 bg-amber-50 px-3 py-2 text-center text-xs font-semibold text-amber-800 print:hidden">Borrador: el código se asigna al emitir.</p>' : ''}
+      ${leyendas.map(l => `<p class="text-right font-mono text-xs font-semibold text-red-800">${esc(l)}</p>`).join('')}
+
+      <section class="space-y-4" aria-label="Portada del documento">
+        <h1 class="text-center text-xl font-bold uppercase text-slate-800">${esc(nombreTipo(inf.tipo_doc))}${inf.codigo ? ` N.° ${esc(inf.codigo)}` : ''}</h1>
+        <p class="text-center text-base font-semibold text-slate-700">${esc(inf.titulo)}</p>
+        <table class="w-full table-fixed border-collapse border border-slate-300 text-xs" aria-label="Datos del documento">
+          <tbody>${filas.map(([etiqueta, valor]) => `<tr>
+            <th scope="row" class="w-[28%] border border-slate-300 bg-slate-200 px-3 py-2 text-left font-semibold text-slate-800">${esc(etiqueta)}</th>
+            <td class="whitespace-pre-line break-words border border-slate-300 px-3 py-2">${esc(valor)}</td>
+          </tr>`).join('')}</tbody>
+        </table>
+      </section>
+
+      ${contenido.html || '<p class="text-sm text-gray-400">El documento aún no tiene contenido.</p>'}
+      ${bloqueObservaciones}
+
+      <section class="informe-portada-firmas border-t-2 border-gray-800 pt-4">
+        <h2 class="font-bold text-sm uppercase mb-3">Firmas</h2>
+        ${dat.responsable_envio_firma ? `<p class="mb-3 text-xs"><strong>Responsable de enviar el documento final a firma:</strong> ${esc(dat.responsable_envio_firma)}</p>` : ''}
+        <div class="informe-portada-firmantes">${lineasFirma}</div>
+        ${lineaRuta}
+      </section>
+
+      ${errorAnexos ? '<p class="text-sm text-red-700">No se pudieron cargar los anexos.</p>' : ''}
+      ${renderAnexoFiguras(figuras)}
+      <footer class="informe-pie-vista">
+        <span>QUBIRA S.A.C. · ${esc(dat.ubicacion || 'Lima, Perú')} · qubira.vercel.app</span>
+        <span>${esc(codigoImpreso(inf))} · Versión ${esc(version)}</span>
       </footer>
     </div>`;
 }

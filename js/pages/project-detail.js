@@ -152,7 +152,7 @@ function renderPageBase() {
     <div class="flex gap-1 overflow-x-auto" id="tabs">
       ${['overview','flujo','github','scrum','schedule','technologies','requirements','contracts','documents','informes-estado','calidad','whatsapp','emails','activity'].map((t,i) => {
         const labels = ['Resumen','Flujo y puertas','GitHub','Scrum','Cronograma','Tecnologías',`Requisitos (${_requirements.length})`,`Contratos (${_contracts.length})`,`Documentos (${_documents.length})`,
-          _informesEstado ? `Informes de Estado (${_informesEstado.length})` : 'Informes de Estado',
+          _informesEstado ? `Documentación (${_informesEstado.length})` : 'Documentación',
                         `Calidad (${_auditorias.length})`,`WhatsApp (${_messages.length})`,`Correos (${_emails.length})`,'Actividad'];
         return `<button data-tab="${t}" class="tab-btn px-4 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap
           ${_tab===t ? 'border-primary-600 text-primary-700' : 'border-transparent text-gray-500 hover:text-gray-700'}">${labels[i]}</button>`;
@@ -242,7 +242,7 @@ function renderTabContent() {
           ${contentSummaryBtn('checklist','text-amber-600','Requisitos',_requirements.length,'requirements')}
           ${contentSummaryBtn('description','text-blue-600','Contratos y Proformas',_contracts.length,'contracts')}
           ${contentSummaryBtn('article','text-green-600','Documentos',_documents.length,'documents')}
-          ${contentSummaryBtn('summarize','text-primary-600','Informes de Estado',_informesEstado?.length ?? '\u2014','informes-estado')}
+          ${contentSummaryBtn('summarize','text-primary-600','Documentación',_informesEstado?.length ?? '\u2014','informes-estado')}
           ${contentSummaryBtn('chat','text-emerald-600','Mensajes WhatsApp',_messages.length,'whatsapp')}
           ${contentSummaryBtn('email','text-purple-600','Correos Electrónicos',_emails.length,'emails')}
         </div>
@@ -1771,22 +1771,23 @@ function wireRequirementsTab() {
 
 function renderInformesDelProyecto(informes) {
   const estados = {
-    borrador: 'Borrador', en_revision: 'En revisi\u00f3n', emitido: 'Emitido', cerrado: 'Cerrado',
+    borrador: 'Borrador', en_revision: 'En revisión', emitido: 'Emitido', cerrado: 'Cerrado',
+    'EN RUTA': 'En ruta', OBSERVADO: 'Observado', APROBADO: 'Aprobado', RECHAZADO: 'Rechazado', ANULADO: 'Anulado', ARCHIVADO: 'Archivado',
   };
   return `<section class="card p-5" aria-labelledby="titulo-informes-proyecto">
-    <h2 id="titulo-informes-proyecto" class="mb-3 font-semibold text-gray-900">Informes de Estado del proyecto</h2>
+    <h2 id="titulo-informes-proyecto" class="mb-3 font-semibold text-gray-900">Documentación del proyecto</h2>
     ${informes?.length ? `<ul class="divide-y divide-gray-100">${informes.map(informe => `
       <li class="py-3">
         <a class="block rounded-lg p-2 hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-primary-500"
-            href="#/informes-estado/${encodeURIComponent(informe.id)}">
+            href="#/documentacion/${encodeURIComponent(informe.id)}">
           <div class="flex flex-wrap items-center gap-2 text-xs text-gray-500">
-            <span class="font-mono font-semibold">${esc(informe.codigo)}</span>
-            <span class="rounded-full bg-primary-50 px-2 py-0.5 text-primary-700">${esc(estados[informe.estado] || informe.estado || '')}</span>
+            <span class="font-mono font-semibold">${esc(informe.codigo || `${informe.area || ''}-${informe.tipo_doc || ''} · borrador`)}</span>
+            <span class="rounded-full bg-primary-50 px-2 py-0.5 text-primary-700">${esc(estados[informe.doc_estado || informe.estado] || informe.doc_estado || informe.estado || '')}</span>
             <span>${fmtDate(informe.fecha_emision || informe.created_at)}</span>
           </div>
           <p class="mt-1 break-words text-sm font-semibold text-primary-700">${esc(informe.titulo)}</p>
         </a>
-      </li>`).join('')}</ul>` : `<p class="text-sm text-gray-500">${informes ? 'Este proyecto a\u00fan no tiene informes de estado vinculados.' : 'No se pudieron cargar los informes de estado.'}</p>`}
+      </li>`).join('')}</ul>` : `<p class="text-sm text-gray-500">${informes ? 'Este proyecto aún no tiene documentos vinculados.' : 'No se pudo cargar la documentación del proyecto.'}</p>`}
   </section>`;
 }
 
