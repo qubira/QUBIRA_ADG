@@ -20,7 +20,7 @@ import { render as renderCostoHerramientas } from './pages/costo-herramientas.js
 import { render as renderInfoTecnico }       from './pages/info-tecnico.js?v=33';
 import { render as renderCalidad }           from './pages/calidad.js';
 import { render as renderQubiraWeb }         from './pages/qubira-web.js?v=44';
-import { render as renderInformesEstado }    from './pages/informes-estado.js?v=20261201';
+import { render as renderInformesEstado }    from './pages/informes-estado.js?v=20261202';
 
 // ─── Router ───────────────────────────────────────────────────────────────────
 const exactRoutes = {};

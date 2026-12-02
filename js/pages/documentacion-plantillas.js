@@ -95,12 +95,16 @@ export function codigoProvisional(inf) {
 
 /* ─── Secciones reutilizables ───────────────────────────────────────── */
 const S = {
-  campos: (titulo, campos) => ({ tipo: 'campos', titulo, campos }),
+  titulo: titulo => ({ tipo: 'titulo', titulo }),
+  campos: (titulo, campos, opts = {}) => ({ tipo: 'campos', titulo, campos, ...opts }),
   texto: (key, titulo, opts = {}) => ({ tipo: 'texto', key, titulo, rows: 5, ...opts }),
   lista: (key, titulo, columnas, opts = {}) => ({ tipo: 'lista', key, titulo, columnas, ...opts }),
   areas: (key, titulo, ayuda) => ({ tipo: 'areas', key, titulo, ayuda }),
 };
 const c = (key, label, input = 'text', extra = {}) => ({ key, label, input, ...extra });
+const VINETAS = 'Escribe cada punto en una l\u00ednea que empiece con \u00ab- \u00bb para mostrarlo como vi\u00f1eta.';
+/* Tipos con numeración fija escrita en sus títulos (modelo Word): número que toma «Observaciones por área» */
+export const NUMERACION_FIJA = { PLN: 15 };
 const NIVELES = ['Alta', 'Media', 'Baja'];
 const riesgos = () => S.lista('riesgos', 'Riesgos (ISO 31000)', [
   c('riesgo', 'Riesgo'), c('probabilidad', 'Probabilidad', 'select', { opciones: NIVELES }),
@@ -166,23 +170,70 @@ export const PLANTILLAS = {
       S.campos('Siguiente reunión', [c('proxima_reunion', 'Fecha', 'date'), c('proxima_agenda', 'Tema previsto')]),
     ] },
   ],
+  // Plan: estructura del modelo Word ADG-PLN (numeración fija 1–15, subsecciones 8.x y 9.x)
   PLN: [
-    { id: 'objetivos', label: 'Objetivos', secciones: [
-      S.campos('Periodo del plan', [c('periodo_inicio', 'Inicio', 'date'), c('periodo_fin', 'Fin', 'date'), c('responsable_plan', 'Responsable del plan')]),
-      S.texto('objetivo_general', 'Objetivo general', { rows: 3 }),
+    { id: 'resumen', label: '1–5 Resumen y alcance', secciones: [
+      S.titulo('1. Resumen ejecutivo'),
+      S.texto('resumen_ejecutivo', 'Resumen ejecutivo', { intro: true, rows: 8 }),
+      S.titulo('2. Periodo del plan'),
+      S.campos('Periodo del plan', [c('periodo_inicio', 'Inicio'), c('periodo_fin', 'Fin estimado'), c('responsable_plan', 'Responsable del plan'), c('revision_plan', 'Revisión')], { intro: true }),
+      S.titulo('3. Objetivo general'),
+      S.texto('objetivo_general', 'Objetivo general', { intro: true, rows: 4 }),
+      S.titulo('4. Objetivos específicos e indicadores'),
       S.lista('objetivos_especificos', 'Objetivos específicos e indicadores', [c('objetivo', 'Objetivo'), c('indicador', 'Indicador'), c('meta', 'Meta')],
-        { boton: 'Agregar objetivo', vacio: 'Sin objetivos específicos.' }),
-      S.texto('alcance', 'Alcance', { rows: 3 }),
+        { intro: true, boton: 'Agregar objetivo', vacio: 'Sin objetivos específicos.' }),
+      S.titulo('5. Alcance'),
+      S.texto('alcance_incluye', 'Incluye', { nivel: 3, rows: 6, ayuda: VINETAS }),
+      S.texto('alcance_no_incluye', 'No incluye', { nivel: 3, rows: 4 }),
     ] },
-    { id: 'actividades', label: 'Actividades', secciones: [
-      S.lista('actividades', 'Cronograma de actividades', [c('actividad', 'Actividad'), c('responsable', 'Responsable'), c('inicio', 'Inicio', 'date'), c('fin', 'Fin', 'date'), c('recursos', 'Recursos')],
-        { boton: 'Agregar actividad', vacio: 'Sin actividades.' }),
+    { id: 'diagnostico', label: '6–7 Diagnóstico y decisiones', secciones: [
+      S.titulo('6. Punto de partida'),
+      S.texto('punto_partida_intro', 'Introducción', { intro: true, rows: 2 }),
+      S.lista('punto_partida', 'Puntos que deben cambiar', [c('hoy', 'Hoy'), c('donde', 'Dónde está'), c('cambia', 'Qué cambia')], { intro: true, boton: 'Agregar punto' }),
+      S.titulo('7. Decisiones adoptadas y ajustes'),
+      S.texto('decisiones_intro', 'Introducción', { intro: true, rows: 2 }),
+      S.lista('decisiones', 'Decisiones', [c('tema', 'Tema'), c('decision', 'Decisión'), c('veredicto', 'Veredicto'), c('ajuste', 'Ajuste incorporado')], { intro: true, boton: 'Agregar decisión' }),
     ] },
-    { id: 'recursos', label: 'Presupuesto y riesgos', secciones: [
-      S.lista('presupuesto', 'Presupuesto', [c('concepto', 'Concepto'), c('monto', 'Monto (S/)', 'number'), c('fuente', 'Fuente')],
-        { boton: 'Agregar concepto', vacio: 'Sin presupuesto.', total: 'monto' }),
-      riesgos(),
-      S.texto('seguimiento', 'Seguimiento y control', { rows: 3, placeholder: 'Cada cuánto se revisa, quién informa y cómo.' }),
+    { id: 'diseno', label: '8 Diseño de la solución', secciones: [
+      S.titulo('8. Diseño de la solución'),
+      S.texto('estructura', '8.1 Estructura de países y entidades', { nivel: 2, rows: 8, ayuda: VINETAS }),
+      S.lista('opciones_datos', '8.2 Separación de los datos', [c('opcion', 'Opción'), c('como', 'Cómo funciona', 'textarea'), c('evaluacion', 'Evaluación', 'textarea')], { nivel: 2, boton: 'Agregar opción' }),
+      S.texto('separacion_practica', 'Detalle de la separación', { intro: true, rows: 6 }),
+      S.texto('sesion_pais', '8.3 Inicio de sesión y sesión por país', { nivel: 2, rows: 10 }),
+      S.texto('codificacion', '8.4 Codificación de documentos', { nivel: 2, rows: 8 }),
+      S.lista('fichas_producto', '8.5 Productos: crearlos en un país y venderlos en otro', [c('ficha', 'Ficha'), c('guarda', 'Qué guarda', 'textarea'), c('dueno', 'De quién es')], { nivel: 2, boton: 'Agregar ficha' }),
+      S.texto('productos_flujo', 'Flujo de productos', { intro: true, rows: 6 }),
+      S.lista('areas_pais', '8.6 Áreas corporativas y locales', [c('tipo', 'Tipo'), c('areas', 'Áreas'), c('funcionan', 'Cómo funcionan', 'textarea')], { nivel: 2, boton: 'Agregar fila' }),
+      S.texto('areas_pais_nota', 'Nota sobre las áreas', { intro: true, rows: 3 }),
+      S.texto('vista_global', '8.7 Vista global consolidada', { nivel: 2, rows: 8 }),
+      S.lista('parametros_pais', '8.8 Parámetros que cambian por país', [c('parametro', 'Parámetro'), c('pe', 'Perú (PE)'), c('ar', 'Argentina (AR)')], { nivel: 2, boton: 'Agregar parámetro' }),
+    ] },
+    { id: 'legal', label: '9 Marco legal', secciones: [
+      S.titulo('9. Marco legal y regulatorio'),
+      S.lista('forma_societaria', '9.1 Forma societaria', [c('aspecto', 'Aspecto'), c('sucursal', 'Sucursal (art. 118, Ley 19.550)'), c('srl', 'S.R.L. (recomendada)'), c('sa', 'S.A.')], { nivel: 2, boton: 'Agregar aspecto' }),
+      S.texto('forma_societaria_texto', 'Recomendación societaria', { intro: true, rows: 7 }),
+      S.texto('datos_personales', '9.2 Datos personales', { nivel: 2, rows: 9 }),
+      S.texto('datos_personales_nota', 'Nota', { intro: true, estilo: 'nota', rows: 3 }),
+      S.texto('equipos_cobros', '9.3 Equipos entre países, propiedad intelectual y cobros', { nivel: 2, rows: 8 }),
+      S.lista('contratos_grupo', '9.4 Contratos del grupo que deben existir antes de operar', [c('contrato', 'Contrato'), c('entre', 'Entre'), c('responsable', 'Responsable')], { nivel: 2, boton: 'Agregar contrato' }),
+    ] },
+    { id: 'actividades', label: '10–11 Cronograma y presupuesto', secciones: [
+      S.titulo('10. Cronograma de actividades'),
+      S.texto('cronograma_intro', 'Introducción', { intro: true, rows: 2 }),
+      S.lista('actividades', 'Cronograma de actividades', [c('fase', 'N.º'), c('actividad', 'Actividad', 'textarea'), c('responsable', 'Responsable'), c('inicio', 'Inicio'), c('fin', 'Fin'), c('criterio', 'Criterio de salida', 'textarea')],
+        { intro: true, boton: 'Agregar actividad', vacio: 'Sin actividades.' }),
+      S.titulo('11. Presupuesto'),
+      S.texto('presupuesto_intro', 'Introducción', { intro: true, rows: 2 }),
+      S.lista('presupuesto', 'Presupuesto', [c('concepto', 'Concepto'), c('monto', 'Monto'), c('fuente', 'Fuente')],
+        { intro: true, boton: 'Agregar concepto', vacio: 'Sin presupuesto.', total: 'monto' }),
+    ] },
+    { id: 'riesgos', label: '12–14 Riesgos y seguimiento', secciones: [
+      S.titulo('12. Riesgos (ISO 31000)'),
+      { ...riesgos(), intro: true },
+      S.titulo('13. Seguimiento y control'),
+      S.texto('seguimiento', 'Seguimiento y control', { intro: true, rows: 6 }),
+      S.titulo('14. Decisiones pendientes'),
+      S.lista('decisiones_pendientes', 'Decisiones pendientes', [c('decision', 'Decisión'), c('recomendacion', 'Recomendación')], { intro: true, boton: 'Agregar decisión' }),
     ] },
   ],
   CLG: [
@@ -291,12 +342,16 @@ function resumenTotal(seccion, dat) {
   }
   if (seccion.total) {
     const suma = (dat[seccion.key] || []).reduce((s, f) => s + (Number(f[seccion.total]) || 0), 0);
+    if (!suma) return '';
     return `<p class="text-right text-sm font-semibold text-gray-900">Total: <span class="tabular-nums">${dinero(suma)}</span></p>`;
   }
   return '';
 }
 
 function renderSeccion(sec, dat) {
+  if (sec.tipo === 'titulo') {
+    return `<h3 class="border-b border-gray-200 pb-1 pt-2 text-base font-bold uppercase tracking-wide text-gray-900">${esc(sec.titulo)}</h3>`;
+  }
   if (sec.tipo === 'texto') {
     const id = uidCampo();
     return `<div>
@@ -429,11 +484,35 @@ const fechaLarga = iso => {
 };
 const mostrar = (col, v) => (col.input === 'date' ? fechaLarga(v) : v);
 
-function previewSeccion(sec, dat, citar, n) {
-  const h = titulo => `<h2 class="mb-2 border-b border-gray-300 pb-1 text-sm font-bold uppercase">${n}. ${esc(titulo)}</h2>`;
+/* Párrafos con viñetas: las líneas que empiezan con «- » o «• » forman una lista */
+function parrafos(texto, citar) {
+  const bloques = [];
+  for (const linea of String(texto).split(/\r?\n/)) {
+    const v = /^\s*[-•]\s+(.*)$/.exec(linea);
+    const ultimo = bloques[bloques.length - 1];
+    if (v) {
+      if (ultimo?.tipo === 'ul') ultimo.items.push(v[1]); else bloques.push({ tipo: 'ul', items: [v[1]] });
+    } else if (linea.trim()) {
+      if (ultimo?.tipo === 'p') ultimo.lineas.push(linea); else bloques.push({ tipo: 'p', lineas: [linea] });
+    } else bloques.push({ tipo: 'sep' });
+  }
+  return bloques.map(b => b.tipo === 'ul'
+    ? `<ul class="ml-5 list-disc space-y-1 text-sm leading-relaxed">${b.items.map(x => `<li>${citar(x)}</li>`).join('')}</ul>`
+    : b.tipo === 'p' ? `<p class="text-justify text-sm leading-relaxed">${b.lineas.map(citar).join('<br>')}</p>` : '').join('');
+}
+
+function previewSeccion(sec, dat, citar, n, fija = false) {
+  const h = titulo => {
+    if (sec.intro) return '';
+    if (!fija) return `<h2 class="mb-2 border-b border-gray-300 pb-1 text-sm font-bold uppercase">${n}. ${esc(titulo)}</h2>`;
+    if (sec.nivel === 2) return `<h3 class="mb-2 mt-1 text-sm font-bold text-teal-700">${esc(titulo)}</h3>`;
+    return `<h4 class="mb-1 text-sm font-bold text-teal-700">${esc(titulo)}</h4>`;
+  };
+  if (sec.tipo === 'titulo') return fija ? `<h2 class="mb-2 mt-2 border-b border-gray-300 pb-1 text-sm font-bold uppercase">${esc(sec.titulo)}</h2>` : '';
   if (sec.tipo === 'texto') {
     if (vacio(dat[sec.key])) return '';
-    return `<div>${h(sec.titulo)}<p class="whitespace-pre-line text-sm leading-relaxed">${citar(dat[sec.key])}</p></div>`;
+    if (sec.estilo === 'nota') return `<div class="rounded border border-teal-200 bg-teal-50 px-3 py-2 text-xs leading-relaxed">${parrafos(dat[sec.key], citar)}</div>`;
+    return `<div class="space-y-2">${h(sec.titulo)}${parrafos(dat[sec.key], citar)}</div>`;
   }
   if (sec.tipo === 'campos') {
     const llenos = sec.campos.filter(col => !vacio(dat[col.key]));
@@ -458,7 +537,7 @@ function previewSeccion(sec, dat, citar, n) {
       pie = (t.descuento ? fila('Descuento', -t.descuento) : '') + fila('Subtotal', t.subtotal) + fila('IGV (18%)', t.igv) + fila('Total', t.total, true);
     } else if (sec.total) {
       const suma = filas.reduce((s, f) => s + (Number(f[sec.total]) || 0), 0);
-      pie = `<tr><td colspan="${sec.columnas.length + 1}" class="px-3 py-1 text-right font-bold">Total: ${dinero(suma)}</td></tr>`;
+      if (suma) pie = `<tr><td colspan="${sec.columnas.length + 1}" class="px-3 py-1 text-right font-bold">Total: ${dinero(suma)}</td></tr>`;
     }
     return `<div>${h(sec.titulo)}<table class="w-full border border-gray-200 text-xs">
       <thead><tr class="bg-gray-100 font-semibold"><th class="w-8 px-3 py-1.5 text-left">#</th>${sec.columnas.map(col => `<th class="px-3 py-1.5 text-left">${esc(col.label)}</th>`).join('')}${proforma ? '<th class="px-3 py-1.5 text-right">Subtotal</th>' : ''}</tr></thead>
@@ -491,11 +570,12 @@ export function previewContenido(tipo, dat, citar, inicio = 1) {
     if (texto) partes.push(`<div class="py-4"><p class="whitespace-pre-line text-justify text-sm leading-loose">${citar(texto)}</p></div>`);
     return { html: partes.join(''), siguiente: n };
   }
+  const fija = !!NUMERACION_FIJA[tipo];
   for (const tab of PLANTILLAS[tipo] || []) {
     for (const sec of tab.secciones) {
-      const html = previewSeccion(sec, dat, citar, n);
-      if (html) { partes.push(html); n++; }
+      const html = previewSeccion(sec, dat, citar, n, fija);
+      if (html) { partes.push(html); if (!fija) n++; }
     }
   }
-  return { html: partes.join(''), siguiente: n };
+  return { html: partes.join(''), siguiente: fija ? NUMERACION_FIJA[tipo] : n };
 }

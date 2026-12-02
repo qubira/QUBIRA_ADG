@@ -5,7 +5,7 @@ import { PANEL } from '../panel.js';
 import {
   TIPOS_DOC, TIPOS_CREABLES, CLASE_ETIQUETA, PLANTILLAS, CLASIFICACIONES, AREAS, NOMBRES_AREAS,
   nombreTipo, rutaTipo, codigoProvisional, renderPestana, wirePestana, previewContenido,
-} from './documentacion-plantillas.js';
+} from './documentacion-plantillas.js?v=20261202';
 
 // Ruta del m\u00f3dulo en el panel (la API conserva /informes-estado)
 const BASE = '/documentacion';
@@ -943,6 +943,14 @@ function renderPortadaGenerica(inf, dat) {
           <label class="label" for="f-titulo">Título o asunto</label>
           <input id="f-titulo" class="input w-full" maxlength="300" value="${esc(inf.titulo)}" />
         </div>
+        <div class="md:col-span-2">
+          <label class="label" for="f-subtitulo">Subt\u00edtulo (opcional)</label>
+          <input id="f-subtitulo" class="input w-full" maxlength="300" value="${esc(dat.subtitulo || '')}" placeholder="Se imprime bajo el t\u00edtulo en la portada" />
+        </div>
+        <div class="md:col-span-2">
+          <label class="label" for="f-aviso">Aviso de portada (opcional)</label>
+          <textarea id="f-aviso" class="input w-full resize-y" rows="3" placeholder="Ej. Aviso legal o de confidencialidad. Se imprime al inicio de la portada.">${esc(dat.aviso || '')}</textarea>
+        </div>
         <div>
           <label class="label" for="f-detalle">Detalle (subtipo)</label>
           <input id="f-detalle" class="input w-full" maxlength="120" list="f-detalle-opciones" value="${esc(inf.detalle || '')}" placeholder="Ej. ${esc((tipo.detalles || [''])[0])}" />
@@ -1028,7 +1036,7 @@ function renderPortadaGenerica(inf, dat) {
 }
 
 function wirePortadaGenerica() {
-  ['f-titulo', 'f-detalle', 'f-version', 'f-dirigido-a', 'f-ubicacion', 'f-fecha-emision', 'f-fecha-limite', 'f-referencia']
+  ['f-titulo', 'f-subtitulo', 'f-aviso', 'f-detalle', 'f-version', 'f-dirigido-a', 'f-ubicacion', 'f-fecha-emision', 'f-fecha-limite', 'f-referencia']
     .forEach(id => document.getElementById(id)?.addEventListener('input', () => scheduleAutosave()));
   ['f-proyecto', 'f-clasificacion', 'f-area-destino', 'f-elevar']
     .forEach(id => document.getElementById(id)?.addEventListener('change', () => { scheduleAutosave(); actualizarRutaPortada(); }));
@@ -2322,7 +2330,9 @@ function collectPortadaFields() {
   if (get('f-ubicacion') !== null) dat.ubicacion = get('f-ubicacion');
   const areaSelector = document.getElementById('f-areas');
   if (areaSelector) {
-    dat.areas_participantes = Array.from(areaSelector.querySelectorAll('input:checked'), input => input.value);
+    const marcadas = Array.from(areaSelector.querySelectorAll('input:checked'), input => input.value);
+    const previas = (dat.areas_participantes || []).filter(a => marcadas.includes(a));
+    dat.areas_participantes = [...previas, ...marcadas.filter(a => !previas.includes(a))];
   }
   if (get('f-url-sitio') !== null) dat.url_sitio_publicado = get('f-url-sitio');
   if (get('f-tecnologias') !== null) dat.tecnologias_usadas = get('f-tecnologias');
@@ -2331,6 +2341,8 @@ function collectPortadaFields() {
   if (get('f-resumen') !== null) dat.resumen_ejecutivo = get('f-resumen');
   // Portada común (documentos que no son informe de estado de proyecto)
   if (get('f-detalle') !== null) _currentInforme.detalle = get('f-detalle');
+  if (get('f-subtitulo') !== null) dat.subtitulo = get('f-subtitulo');
+  if (get('f-aviso') !== null) dat.aviso = get('f-aviso');
   if (get('f-proyecto') !== null) {
     _currentInforme.project_id = get('f-proyecto') || null;
     _currentInforme.project_name = _projects.find(p => String(p.id) === String(_currentInforme.project_id))?.name || null;
@@ -3086,6 +3098,13 @@ function buildPreviewGenerico(inf, dat, figuras = [], errorAnexos = false) {
   const participantes = areasObservacion(inf, dat);
   const observaciones = participantes.map(area => ({ area, texto: observacionArea(dat, area) })).filter(({ texto }) => texto.trim());
   const proyecto = inf.project_name ? `${inf.project_name}${inf.project_code ? ` (${inf.project_code})` : ''}` : '';
+  const fechaIso = String(inf.fecha_emision || inf.created_at || '').slice(0, 10);
+  const fechaLarga = /^\d{4}-\d{2}-\d{2}$/.test(fechaIso)
+    ? new Intl.DateTimeFormat('es-PE', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(`${fechaIso}T00:00:00Z`)) : fecha;
+  const ruta = inf.doc_id
+    ? (inf.ruta || []).filter(p => p.planificado || p.accion === 'CREA').filter((p, i, a) => a.findIndex(x => x.area === p.area && x.accion === p.accion) === i)
+        .map(p => `${p.area} ${{ CREA: 'crea', REVISA: 'revisa', APRUEBA: 'aprueba' }[p.accion] || p.accion.toLowerCase()}`).join(' → ')
+    : rutaPrevista(inf, dat);
   const filas = [
     ['Tipo de documento', [nombreTipo(inf.tipo_doc), inf.detalle].filter(Boolean).join(' – ')],
     ['Área emisora', nombreAreaObservaciones(emisora)],
@@ -3094,50 +3113,53 @@ function buildPreviewGenerico(inf, dat, figuras = [], errorAnexos = false) {
     ...(tipo.destino ? [['Área destino', inf.area_destino ? nombreAreaObservaciones(inf.area_destino) : '']] : []),
     ...(tipo.derivable && participantes.length ? [['Áreas participantes', participantes.map(nombreAreaObservaciones).join('\n')]] : []),
     ['Asunto', dat.asunto || inf.titulo],
-    ['Proyecto', proyecto || 'No aplica (documento interno)'],
+    ['Proyecto', proyecto || 'No aplica (documento interno de estrategia)'],
     ['Referencia', inf.referencia],
-    ['Clasificación', inf.clasificacion || 'Uso interno'],
-    ['Fecha', fecha],
+    ['Clasificación', `${inf.clasificacion || 'Uso interno'} (ISO/IEC 27001, control 5.12)`],
+    ['Fecha', fechaLarga],
     ['Fecha límite de respuesta', inf.fecha_limite ? fmtDate(String(inf.fecha_limite).slice(0, 10)) : ''],
-    ['Código', codigoImpreso(inf)],
-    ['Versión', inf.version || '1.0'],
+    ['Código', inf.codigo || `${emisora}-${inf.tipo_doc}-[SE ASIGNA AL EMITIR]  ·  el número lo asigna el sistema al emitir`],
+    ['Versión', `${inf.version || '1.0'}${inf.codigo ? '' : ' – Borrador para revisión'}`],
+    ...(!tipo.externo ? [['Ruta de aprobación', ruta]] : []),
   ].filter(([, v]) => v !== '' && v != null);
+
+  // Firmas: pasos reales de la ruta; si aún no hay ruta, las áreas previstas (elabora, revisan, aprueba)
+  const rol = { CREA: 'Elaborado por', REVISA: 'Revisado por', APRUEBA: 'Aprobado por' };
+  const vistos = new Set();
+  const firmados = (inf.ruta || []).filter(p => p.fecha && rol[p.accion])
+    .filter(p => { const k = `${p.accion}|${p.area}|${p.usuario}`; if (vistos.has(k)) return false; vistos.add(k); return true; });
+  const aprueba = /([A-Z]{2,5}) aprueba[^→]*$/.exec(rutaPrevista(inf, dat))?.[1];
+  const previstas = [
+    { rol: 'Elaborado por', area: emisora, nombre: inf.elaborado_nombre || NOMBRES_AREAS[emisora] || '' },
+    ...(tipo.derivable ? participantes.filter(a => a !== emisora) : participantes).map(a => ({ rol: 'Revisado por', area: a, nombre: responsableFirma(inf, dat, a) || '' })),
+    ...(aprueba ? [{ rol: 'Aprobado por', area: aprueba, nombre: aprueba === 'ADG' ? 'Presidente del Directorio' : '' }] : []),
+  ];
+  const firmas = firmados.length
+    ? firmados.map(p => ({ rol: rol[p.accion], area: p.area, nombre: p.usuario_nombre || p.usuario || '', extra: [p.usuario_cargo, fmtDateTime(p.fecha)].filter(Boolean).join(' · ') }))
+    : previstas;
+  const bloqueFirmas = `<div class="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4">
+    ${firmas.map(f => `<div class="text-center text-xs">
+      <p class="mb-8 text-left font-semibold">${esc(f.rol)}</p>
+      <div class="border-t border-gray-800 pt-1 font-semibold">${esc(f.area)}</div>
+      <p class="text-[11px] text-gray-500">${esc(f.nombre)}</p>
+      ${f.extra ? `<p class="text-[10px] text-gray-400">${esc(f.extra)}</p>` : ''}
+    </div>`).join('')}
+  </div>`;
 
   const contenido = previewContenido(inf.tipo_doc, dat, citar, 1);
   let n = contenido.siguiente;
-  const bloqueObservaciones = observaciones.length ? `
+  const espacioRevisores = inf.tipo_doc === 'PLN' && participantes.length;
+  const bloqueObservaciones = observaciones.length || espacioRevisores ? `
     <div>
-      <h2 class="font-bold text-sm uppercase border-b border-gray-300 pb-1 mb-3">${n++}. Observaciones por área</h2>
-      ${observaciones.map(({ area, texto }) => `<div class="mb-3">
+      <h2 class="font-bold text-sm uppercase border-b border-gray-300 pb-1 mb-3">${n++}. Observaciones por \u00e1rea</h2>
+      ${espacioRevisores ? `<p class="mb-2 text-sm">Espacio para las observaciones de cada \u00e1rea participante durante la revisi\u00f3n.</p>
+      <table class="w-full border-collapse border border-slate-300 text-xs"><thead><tr class="bg-slate-200"><th class="w-24 border border-slate-300 px-3 py-1.5 text-left">\u00c1rea</th><th class="border border-slate-300 px-3 py-1.5 text-left">Observaciones</th></tr></thead>
+        <tbody>${participantes.map(area => `<tr><td class="border border-slate-300 px-3 py-2 align-top font-semibold">${esc(area)}</td><td class="h-14 whitespace-pre-line border border-slate-300 px-3 py-2 align-top">${citar(observacionArea(dat, area))}</td></tr>`).join('')}</tbody></table>`
+      : observaciones.map(({ area, texto }) => `<div class="mb-3">
         <p class="font-semibold text-xs text-gray-600 mb-1">${esc(nombreAreaObservaciones(area))}</p>
         <p class="text-sm leading-relaxed whitespace-pre-line">${citar(texto)}</p>
       </div>`).join('')}
     </div>` : '';
-
-  // Firmas: pasos reales de la ruta (quién, cargo, acción, fecha); si aún no hay ruta, líneas por área
-  const pasosFirmados = (inf.ruta || []).filter(p => p.fecha && ['CREA', 'REVISA', 'APRUEBA'].includes(p.accion) && p.planificado !== false || (p.accion === 'CREA' && p.fecha));
-  const vistos = new Set();
-  const firmas = pasosFirmados.filter(p => { const k = `${p.accion}|${p.area}|${p.usuario}`; if (vistos.has(k)) return false; vistos.add(k); return true; });
-  const rol = { CREA: 'Elaborado por', REVISA: 'Revisado por', APRUEBA: 'Aprobado por' };
-  const lineasFirma = firmas.length
-    ? firmas.map(p => `<div class="informe-portada-firma">
-        <p class="informe-portada-rol">${rol[p.accion]}</p>
-        <div class="informe-portada-linea"></div>
-        <p class="informe-portada-area">${esc(p.area)}</p>
-        <p class="informe-portada-nombre">${esc(p.usuario_nombre || p.usuario || '')}</p>
-        ${p.usuario_cargo ? `<p class="text-[10px] text-gray-500">${esc(p.usuario_cargo)}</p>` : ''}
-        <p class="text-[10px] text-gray-500">${esc(fmtDateTime(p.fecha))}</p>
-      </div>`).join('')
-    : [emisora, ...(tipo.derivable ? participantes.filter(a => a !== emisora) : [])].map((area, i) => `<div class="informe-portada-firma">
-        <p class="informe-portada-rol">${i === 0 ? 'Elaborado por' : 'Revisado por'}</p>
-        <div class="informe-portada-linea"></div>
-        <p class="informe-portada-area">${esc(area)}</p>
-        <p class="informe-portada-nombre">${esc(i === 0 ? (inf.elaborado_nombre || '') : (responsableFirma(inf, dat, area) || ''))}</p>
-      </div>`).join('');
-  const lineaRuta = !tipo.externo ? `<p class="text-xs text-gray-600"><strong>Ruta:</strong> ${esc(inf.doc_id
-    ? (inf.ruta || []).filter(p => p.planificado || p.accion === 'CREA').filter((p, i, a) => a.findIndex(x => x.area === p.area && x.accion === p.accion) === i)
-        .map(p => `${p.area} ${{ CREA: 'crea', REVISA: 'revisa', APRUEBA: 'aprueba' }[p.accion] || p.accion.toLowerCase()}`).join(' → ')
-    : rutaPrevista(inf, dat))}</p>` : '';
   const leyendas = [
     inf.doc_estado === 'ANULADO' ? `Anulado${inf.reemplazado_por ? ` – reemplazado por ${inf.reemplazado_por}` : ''}` : '',
     inf.referencia ? `${inf.detalle === 'Adenda' ? 'Adenda de' : 'Referencia:'} ${inf.referencia}` : '',
@@ -3166,34 +3188,32 @@ function buildPreviewGenerico(inf, dat, figuras = [], errorAnexos = false) {
         </div>
       </header>
 
-      ${!inf.codigo ? '<p class="rounded-lg border border-dashed border-amber-400 bg-amber-50 px-3 py-2 text-center text-xs font-semibold text-amber-800 print:hidden">Borrador: el código se asigna al emitir.</p>' : ''}
-      ${leyendas.map(l => `<p class="text-right font-mono text-xs font-semibold text-red-800">${esc(l)}</p>`).join('')}
-
       <section class="space-y-4" aria-label="Portada del documento">
-        <h1 class="text-center text-xl font-bold uppercase text-slate-800">${esc(nombreTipo(inf.tipo_doc))}${inf.codigo ? ` N.° ${esc(inf.codigo)}` : ''}</h1>
-        <p class="text-center text-base font-semibold text-slate-700">${esc(inf.titulo)}</p>
+        ${dat.aviso?.trim() ? `<div class="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed">${esc(dat.aviso).replace(/^([^.:]{1,40}[.:])/, '<strong>$1</strong>')}</div>` : ''}
+        ${leyendas.map(l => `<p class="text-right font-mono text-xs font-semibold text-red-800">${esc(l)}</p>`).join('')}
+        <div class="pt-4 text-center">
+          <h1 class="text-xl font-bold text-teal-700">${esc(inf.titulo)}</h1>
+          ${dat.subtitulo?.trim() ? `<p class="mt-1 text-sm italic text-slate-500">${esc(dat.subtitulo)}</p>` : ''}
+        </div>
         <table class="w-full table-fixed border-collapse border border-slate-300 text-xs" aria-label="Datos del documento">
           <tbody>${filas.map(([etiqueta, valor]) => `<tr>
             <th scope="row" class="w-[28%] border border-slate-300 bg-slate-200 px-3 py-2 text-left font-semibold text-slate-800">${esc(etiqueta)}</th>
             <td class="whitespace-pre-line break-words border border-slate-300 px-3 py-2">${esc(valor)}</td>
           </tr>`).join('')}</tbody>
         </table>
+        <div class="informe-portada-firmas">${bloqueFirmas}</div>
+        ${!tipo.externo ? `<p class="text-xs text-gray-500">Ruta: ${esc(ruta)}. Las firmas se completan desde la ruta del documento en el sistema.</p>` : ''}
       </section>
 
-      ${contenido.html || '<p class="text-sm text-gray-400">El documento aún no tiene contenido.</p>'}
-      ${bloqueObservaciones}
-
-      <section class="informe-portada-firmas border-t-2 border-gray-800 pt-4">
-        <h2 class="font-bold text-sm uppercase mb-3">Firmas</h2>
-        ${dat.responsable_envio_firma ? `<p class="mb-3 text-xs"><strong>Responsable de enviar el documento final a firma:</strong> ${esc(dat.responsable_envio_firma)}</p>` : ''}
-        <div class="informe-portada-firmantes">${lineasFirma}</div>
-        ${lineaRuta}
-      </section>
+      <div class="space-y-5 border-t border-gray-300 pt-4">
+        ${contenido.html || '<p class="text-sm text-gray-400">El documento aún no tiene contenido.</p>'}
+        ${bloqueObservaciones}
+      </div>
 
       ${errorAnexos ? '<p class="text-sm text-red-700">No se pudieron cargar los anexos.</p>' : ''}
       ${renderAnexoFiguras(figuras)}
       <footer class="informe-pie-vista">
-        <span>QUBIRA S.A.C. · ${esc(dat.ubicacion || 'Lima, Perú')} · qubira.vercel.app</span>
+        <span>QUBIRA S.A.C. · ${esc(dat.ubicacion || 'Lima, Perú')} · ${esc(restriccion(inf))}</span>
         <span>${esc(codigoImpreso(inf))} · Versión ${esc(version)}</span>
       </footer>
     </div>`;
