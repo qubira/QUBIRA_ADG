@@ -6,7 +6,7 @@ import {
   TIPOS_DOC, TIPOS_CREABLES, CLASE_ETIQUETA, PLANTILLAS, CLASIFICACIONES, AREAS, NOMBRES_AREAS,
   nombreTipo, rutaTipo, codigoProvisional, renderPestana, wirePestana, previewContenido,
 } from './documentacion-plantillas.js?v=20261202';
-import { abrirCronograma, PLAN_PROGRAMABLE } from './cronograma-plan.js?v=20261205b';
+import { abrirCronograma, PLAN_PROGRAMABLE } from './cronograma-plan.js?v=20261205c';
 
 // Ruta del m\u00f3dulo en el panel (la API conserva /informes-estado)
 const BASE = '/documentacion';

@@ -18,6 +18,7 @@ const GRANDE = 15; // secciones más largas (p. ej. el calendario de publicacion
 
 let _info = null;
 let _resp = {}; // "tabla:idx" → [ids de responsables]
+let _areas = {}; // "tabla:idx" → [siglas de las áreas a las que se deriva]
 
 export async function abrirCronograma(codigo) {
   showModal(`${icon('event_note', 20)} Cronograma`, spinner(), '2xl');
@@ -28,13 +29,18 @@ export async function abrirCronograma(codigo) {
     if (b) b.innerHTML = `<p class="text-sm text-red-600">${esc(e.message)}</p>`;
     return;
   }
-  _resp = {};
+  _resp = {}; _areas = {};
   pintar();
 }
 
-const nombre = id => (_info.personas.find(p => p.id === id) || {}).nombre || `#${id}`;
+const persona = id => _info.personas.find(p => p.id === id) || { nombre: `#${id}` };
+const nombre = id => persona(id).nombre;
+const areaChips = clave => (_areas[clave] || []).map(a =>
+  `<span class="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-300 py-0.5 pl-2 pr-1 text-xs font-bold tracking-wide text-amber-800">${icon('apartment', 12)}${esc(a)}` +
+  (_info.puede_programar ? `<button type="button" data-quitar-area="${esc(a)}" class="rounded p-0.5 hover:bg-amber-100" aria-label="Quitar ${esc(a)}">${icon('close', 12)}</button>` : '') + '</span>').join('');
+const opcionesArea = (excluir = []) => '<option value="">＋ Derivar a área</option>' + (_info.areas || []).filter(a => !excluir.includes(a)).map(a => `<option value="${esc(a)}">${esc(a)}</option>`).join('');
 const chipsHtml = clave => (_resp[clave] || []).map(id =>
-  `<span class="inline-flex items-center gap-1 rounded-full bg-primary-50 border border-primary-200 py-0.5 pl-2 pr-1 text-xs font-medium text-primary-800">${esc(nombre(id))}` +
+  `<span class="inline-flex items-center gap-1 rounded-full bg-primary-50 border border-primary-200 py-0.5 pl-2 pr-1 text-xs font-medium text-primary-800">${icon('person', 12)}${esc(nombre(id))}${persona(id).area ? `<span class="text-primary-500 font-normal">· ${esc(persona(id).area)}</span>` : ''}` +
   (_info.puede_programar ? `<button type="button" data-quitar="${id}" class="rounded-full p-0.5 hover:bg-primary-100" aria-label="Quitar a ${esc(nombre(id))}">${icon('close', 12)}</button>` : '') + '</span>').join('');
 const opcionesAgregar = (excluir = []) => '<option value="">＋ Agregar responsable</option>' + _info.personas.filter(p => !excluir.includes(p.id))
   .map(p => `<option value="${p.id}">${esc(p.nombre)}${p.area ? ' · ' + esc(p.area) : ''}</option>`).join('');
@@ -42,7 +48,8 @@ const opcionesAgregar = (excluir = []) => '<option value="">＋ Agregar responsa
 function filaHtml(s, m) {
   const clave = `${s.tabla}:${m.idx}`;
   const prog = (m.programado || []).find(p => p.tipo === 'fin');
-  if (!_resp[clave]) _resp[clave] = (prog && prog.responsables.length ? prog.responsables : m.responsables_sugeridos || []).slice();
+  if (!_resp[clave]) _resp[clave] = (prog ? prog.responsables : m.responsables_sugeridos || []).slice();
+  if (!_areas[clave]) _areas[clave] = (prog ? prog.areas || [] : m.areas_sugeridas || []).slice();
   const fecha = (prog && prog.fecha) || m.fin || m.inicio || '';
   const hoy = hoyIso();
   const pasada = fecha && fecha < hoy;
@@ -63,6 +70,10 @@ function filaHtml(s, m) {
       </td>
       <td class="py-3 pr-2"><input type="date" class="crono-fecha input text-sm w-[9.5rem]" value="${esc(fecha)}" aria-label="Fecha de ${esc(m.titulo)}"></td>
       <td class="py-3 pr-2"><input type="time" class="crono-hora input text-sm w-[6.5rem]" value="${esc((prog && prog.hora) || m.hora || '09:00')}" aria-label="Hora"></td>
+      <td class="py-3 pr-2 min-w-[9rem]">
+        <div class="crono-areas flex flex-wrap gap-1 mb-1">${areaChips(clave)}</div>
+        ${_info.puede_programar ? `<select class="crono-add-area input text-xs py-1 w-full" aria-label="Derivar a un área">${opcionesArea(_areas[clave])}</select>` : ''}
+      </td>
       <td class="py-3 min-w-[15rem]">
         <div class="crono-chips flex flex-wrap gap-1 mb-1">${chipsHtml(clave)}</div>
         ${_info.puede_programar ? `<select class="crono-add input text-xs py-1 w-full" aria-label="Agregar responsable">${opcionesAgregar(_resp[clave])}</select>` : ''}
@@ -84,13 +95,14 @@ function seccionHtml(s, i) {
         ${_info.puede_programar ? `<div class="flex flex-wrap items-center gap-3 py-2 text-sm">
           <label class="inline-flex items-center gap-2"><input type="checkbox" class="crono-todas h-4 w-4 accent-primary-600"> Marcar todas</label>
           <span class="text-gray-300">|</span>
-          <label class="inline-flex items-center gap-2 text-gray-600">Asignar a todas las marcadas:
-            <select class="crono-add-todas input text-xs py-1 w-56">${opcionesAgregar()}</select></label>
+          <span class="text-gray-600">A todas las marcadas:</span>
+          <select class="crono-area-todas input text-xs py-1 w-40" aria-label="Derivar todas las marcadas a un área">${opcionesArea()}</select>
+          <select class="crono-add-todas input text-xs py-1 w-56" aria-label="Agregar un responsable a todas las marcadas">${opcionesAgregar()}</select>
         </div>` : ''}
         <div class="overflow-x-auto">
           <table class="w-full text-sm">
             <thead><tr class="border-b border-gray-200 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
-              <th class="py-2 pr-2 w-6"></th><th class="py-2 pr-3">${i === 0 ? 'Meta' : 'Detalle'}</th><th class="py-2 pr-2">Fecha</th><th class="py-2 pr-2">Hora</th><th class="py-2">Responsables</th>
+              <th class="py-2 pr-2 w-6"></th><th class="py-2 pr-3">${i === 0 ? 'Meta' : 'Detalle'}</th><th class="py-2 pr-2">Fecha</th><th class="py-2 pr-2">Hora</th><th class="py-2 pr-2">Derivado a</th><th class="py-2">Responsables</th>
             </tr></thead>
             <tbody>${s.metas.map(m => filaHtml(s, m)).join('')}</tbody>
           </table>
@@ -111,7 +123,7 @@ function pintar() {
     <div class="space-y-4">
       <div class="rounded-xl border border-primary-100 bg-primary-50/60 px-4 py-3 text-sm text-gray-700">
         <p class="font-semibold text-gray-900">${esc(_info.codigo)} · ${esc(_info.titulo)}</p>
-        <p class="mt-1">Marca lo que quieres llevar al <b>Calendario</b>. Cada meta se agenda en su fecha a nombre de <b>sus responsables</b> (puedes poner varios), y a cada uno le llega un aviso en la campana. Si ya estaba programada, se reemplaza.</p>
+        <p class="mt-1">Marca lo que quieres llevar al <b>Calendario</b>. Cada meta se <b>deriva a una o varias áreas</b>, a <b>personas responsables</b> o a ambas: queda en el calendario del área y de cada persona, y les llega un aviso en la campana. Si ya estaba programada, se reemplaza.</p>
       </div>
       ${_info.puede_programar ? '' : '<p class="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-800">Solo ADG, GG o quien creó el documento puede programar su cronograma. Aquí ves lo que ya está programado.</p>'}
       ${secs.map(seccionHtml).join('')}
@@ -145,6 +157,9 @@ function conectar(body) {
   const repintarChips = tr => {
     const clave = tr.dataset.clave;
     tr.querySelector('.crono-chips').innerHTML = chipsHtml(clave);
+    tr.querySelector('.crono-areas').innerHTML = areaChips(clave);
+    const addA = tr.querySelector('.crono-add-area');
+    if (addA) addA.innerHTML = opcionesArea(_areas[clave]);
     const add = tr.querySelector('.crono-add');
     if (add) add.innerHTML = opcionesAgregar(_resp[clave]);
   };
@@ -159,6 +174,18 @@ function conectar(body) {
       if (!lista.includes(Number(t.value))) lista.push(Number(t.value));
       repintarChips(tr); tr.querySelector('.crono-sel').checked = true; contar();
     }
+    if (t.classList.contains('crono-add-area') && t.value) {
+      const tr = t.closest('tr'), lista = _areas[tr.dataset.clave];
+      if (!lista.includes(t.value)) lista.push(t.value);
+      repintarChips(tr); tr.querySelector('.crono-sel').checked = true; contar();
+    }
+    if (t.classList.contains('crono-area-todas') && t.value) {
+      const a = t.value, sec = t.closest('.crono-sec');
+      const marcadas = [...sec.querySelectorAll('tbody tr')].filter(tr => tr.querySelector('.crono-sel').checked);
+      if (!marcadas.length) { toast('Primero marca las filas a las que quieres derivarlas', 'error'); t.value = ''; return; }
+      marcadas.forEach(tr => { const l = _areas[tr.dataset.clave]; if (!l.includes(a)) l.push(a); repintarChips(tr); });
+      t.value = '';
+    }
     if (t.classList.contains('crono-add-todas') && t.value) {
       const id = Number(t.value), sec = t.closest('.crono-sec');
       const marcadas = [...sec.querySelectorAll('tbody tr')].filter(tr => tr.querySelector('.crono-sel').checked);
@@ -168,6 +195,13 @@ function conectar(body) {
     }
   });
   body.addEventListener('click', e => {
+    const qa = e.target.closest('[data-quitar-area]');
+    if (qa) {
+      e.preventDefault();
+      const tr = qa.closest('tr');
+      _areas[tr.dataset.clave] = _areas[tr.dataset.clave].filter(a => a !== qa.dataset.quitarArea);
+      repintarChips(tr); return;
+    }
     const q = e.target.closest('[data-quitar]');
     if (!q) return;
     e.preventDefault();
@@ -189,12 +223,12 @@ function conectar(body) {
       const s = _info.secciones.find(x => x.tabla === tr.dataset.tabla);
       const m = s.metas.find(x => x.idx === Number(tr.dataset.idx));
       const fecha = tr.querySelector('.crono-fecha').value, hora = tr.querySelector('.crono-hora').value || '09:00';
-      const responsables = _resp[tr.dataset.clave] || [];
+      const responsables = _resp[tr.dataset.clave] || [], areas = _areas[tr.dataset.clave] || [];
       const abrir = el => { tr.closest('details').open = true; el.focus(); };
       if (!fecha) { msg.textContent = `Pon la fecha de «${m.titulo.slice(0, 60)}».`; abrir(tr.querySelector('.crono-fecha')); return; }
-      if (!responsables.length) { msg.textContent = `Agrega al menos un responsable a «${m.titulo.slice(0, 60)}».`; abrir(tr.querySelector('.crono-add')); return; }
-      items.push({ tabla: s.tabla, idx: m.idx, tipo: 'fin', fecha, hora, responsables });
-      if (conInicio && m.inicio && m.inicio >= hoy && m.inicio !== fecha) items.push({ tabla: s.tabla, idx: m.idx, tipo: 'inicio', fecha: m.inicio, hora, responsables });
+      if (!responsables.length && !areas.length) { msg.textContent = `Deriva «${m.titulo.slice(0, 60)}» a un área o a una persona.`; abrir(tr.querySelector('.crono-add-area')); return; }
+      items.push({ tabla: s.tabla, idx: m.idx, tipo: 'fin', fecha, hora, responsables, areas });
+      if (conInicio && m.inicio && m.inicio >= hoy && m.inicio !== fecha) items.push({ tabla: s.tabla, idx: m.idx, tipo: 'inicio', fecha: m.inicio, hora, responsables, areas });
     }
     if (!items.length) { msg.textContent = 'Marca al menos una meta.'; return; }
     btn.disabled = true; btn.innerHTML = `${icon('hourglass_top', 16)} Programando…`;
@@ -202,7 +236,7 @@ function conectar(body) {
       const r = await api.post(`/documentos/${encodeURIComponent(_info.codigo)}/cronograma`, { items });
       toast(`${r.programadas} ${r.programadas === 1 ? 'evento quedó' : 'eventos quedaron'} en el Calendario · se avisó a ${r.personas} ${r.personas === 1 ? 'persona' : 'personas'}`);
       _info = await api.get(`/documentos/${encodeURIComponent(_info.codigo)}/cronograma`);
-      _resp = {};
+      _resp = {}; _areas = {};
       pintar();
     } catch (e) {
       msg.textContent = e.message;
