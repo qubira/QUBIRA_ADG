@@ -53,13 +53,14 @@ function filaHtml(s, m) {
   const fecha = (prog && prog.fecha) || m.fin || m.inicio || '';
   const hoy = hoyIso();
   const pasada = fecha && fecha < hoy;
-  const marcar = !prog && !pasada && !!fecha && s.metas.length <= GRANDE;
+  const marcar = !prog && !pasada && !!fecha && (s.publicaciones || s.metas.length <= GRANDE);
   return `
     <tr class="border-b border-gray-100 align-top" data-clave="${esc(clave)}" data-tabla="${esc(s.tabla)}" data-idx="${m.idx}">
       <td class="py-3 pr-2"><input type="checkbox" class="crono-sel h-4 w-4 accent-primary-600" ${marcar ? 'checked' : ''} aria-label="Programar ${esc(m.titulo)}"></td>
       <td class="py-3 pr-3 min-w-[16rem]">
         <div class="flex items-center gap-2 flex-wrap">
           ${m.etiqueta ? `<span class="rounded-md bg-gray-100 px-1.5 py-0.5 text-[11px] font-bold text-gray-600">${esc(m.etiqueta)}</span>` : ''}
+          ${m.linea ? `<span class="rounded-md bg-pink-50 border border-pink-200 px-1.5 py-0.5 text-[11px] font-semibold text-pink-700">${esc(m.linea)}</span>` : ''}
           <span class="font-medium text-gray-900">${esc(m.titulo)}</span>
           ${prog ? `<span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 border border-emerald-200">${icon('event_available', 12)} Programada ${fmt(prog.fecha)} ${esc(prog.hora)}</span>` : ''}
           ${pasada && !prog ? '<span class="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-500">Fecha pasada</span>' : ''}
@@ -82,7 +83,11 @@ function filaHtml(s, m) {
 }
 
 function seccionHtml(s, i) {
-  const grande = s.metas.length > GRANDE;
+  const grande = s.metas.length > GRANDE && !s.publicaciones;
+  const hoy = hoyIso();
+  const nProg = s.metas.filter(m => (m.programado || []).some(p => p.tipo === 'fin')).length;
+  const nPas = s.metas.filter(m => !(m.programado || []).length && (m.fin || m.inicio) && (m.fin || m.inicio) < hoy).length;
+  const nPend = s.metas.length - nProg - nPas;
   return `
     <details class="crono-sec rounded-xl border border-gray-200" data-tabla="${esc(s.tabla)}" ${grande ? '' : 'open'}>
       <summary class="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 select-none">
@@ -92,6 +97,10 @@ function seccionHtml(s, i) {
         ${grande ? '<span class="text-xs text-gray-400">Ábrela para elegir qué programar</span>' : ''}
       </summary>
       <div class="border-t border-gray-100 px-4 pb-2">
+        ${s.publicaciones ? `<div class="my-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-pink-200 bg-pink-50 px-3 py-2.5 text-sm text-pink-900">
+          <p>${icon('campaign', 16)} <b>Calendario de publicaciones:</b> cada publicación se agenda <b>en su día y hora</b> (15 min) en el calendario de <b>OCM</b>, con el texto en pantalla, el guion y los hashtags.<br><span class="text-pink-700">${nPend} por agendar · ${nProg} ya agendadas · ${nPas} con fecha pasada</span></p>
+          ${_info.puede_programar && nPend ? `<button type="button" class="btn-primary text-sm" data-pub-todas>${icon('event_available', 16)} Marcar las ${nPend} por agendar</button>` : ''}
+        </div>` : ''}
         ${_info.puede_programar ? `<div class="flex flex-wrap items-center gap-3 py-2 text-sm">
           <label class="inline-flex items-center gap-2"><input type="checkbox" class="crono-todas h-4 w-4 accent-primary-600"> Marcar todas</label>
           <span class="text-gray-300">|</span>
@@ -102,7 +111,7 @@ function seccionHtml(s, i) {
         <div class="overflow-x-auto">
           <table class="w-full text-sm">
             <thead><tr class="border-b border-gray-200 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
-              <th class="py-2 pr-2 w-6"></th><th class="py-2 pr-3">${i === 0 ? 'Meta' : 'Detalle'}</th><th class="py-2 pr-2">Fecha</th><th class="py-2 pr-2">Hora</th><th class="py-2 pr-2">Derivado a</th><th class="py-2">Responsables</th>
+              <th class="py-2 pr-2 w-6"></th><th class="py-2 pr-3">${s.publicaciones ? 'Publicación' : i === 0 ? 'Meta' : 'Detalle'}</th><th class="py-2 pr-2">Fecha</th><th class="py-2 pr-2">Hora</th><th class="py-2 pr-2">Derivado a</th><th class="py-2">Responsables</th>
             </tr></thead>
             <tbody>${s.metas.map(m => filaHtml(s, m)).join('')}</tbody>
           </table>
@@ -195,6 +204,18 @@ function conectar(body) {
     }
   });
   body.addEventListener('click', e => {
+    const pt = e.target.closest('[data-pub-todas]');
+    if (pt) {
+      const sec = pt.closest('.crono-sec'), hoy = hoyIso();
+      sec.querySelectorAll('tbody tr').forEach(tr => {
+        const s = _info.secciones.find(x => x.tabla === tr.dataset.tabla), m = s.metas.find(x => x.idx === Number(tr.dataset.idx));
+        const f = tr.querySelector('.crono-fecha').value;
+        const ok = !(m.programado || []).some(p => p.tipo === 'fin') && f && f >= hoy;
+        tr.querySelector('.crono-sel').checked = ok;
+        if (ok && !(_areas[tr.dataset.clave] || []).length && !(_resp[tr.dataset.clave] || []).length) { const o = (_info.areas || []).find(a => a === 'OCM'); if (o) { _areas[tr.dataset.clave] = [o]; repintarChips(tr); } }
+      });
+      contar(); return;
+    }
     const qa = e.target.closest('[data-quitar-area]');
     if (qa) {
       e.preventDefault();
