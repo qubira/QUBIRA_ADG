@@ -5,7 +5,7 @@ import { PANEL }                       from './panel.js';
 import { render as renderLogin }       from './pages/login.js';
 import { render as renderDashboard }   from './pages/dashboard.js';
 import { render as renderProjects }    from './pages/projects.js?v=48';
-import { render as renderProjectDetail } from './pages/project-detail.js';
+import { render as renderProjectDetail } from './pages/project-detail.js?v=20261205g';
 import { render as renderFlujo } from './pages/flujo.js';
 import { render as renderCasos } from './pages/casos.js';
 import { render as renderSgi } from './pages/sgi.js';

@@ -364,22 +364,83 @@ function renderTabContent() {
   }
 
   if (_tab === 'documents') {
+    const CATS = { general:'General', technical:'Técnico', legal:'Legal', financial:'Financiero', report:'Informe', manual:'Manual', other:'Otro' };
+    const origen = d => {
+      const a = String(d.origen_area || '').toUpperCase();
+      if (a === 'ADG') return '<span class="badge bg-purple-50 text-purple-700 border border-purple-200">Subido desde ADG</span>';
+      if (a === 'GG')  return '<span class="badge bg-amber-50 text-amber-700 border border-amber-200">Subido desde GG</span>';
+      return '<span class="badge bg-gray-100 text-gray-500">OTI</span>';
+    };
     c.innerHTML = `
     <div class="space-y-3">
-      <p class="text-xs text-gray-400">La documentación técnica la carga y administra OTI.</p>
+      <div class="flex items-center justify-between gap-3 flex-wrap">
+        <p class="text-xs text-gray-400">OTI administra la documentación técnica. Dirección (ADG / GG) también puede subir documentos aquí; quedan marcados con su área.</p>
+        <button id="doc-subir-btn" class="btn-primary text-sm">${icon('upload_file',16)} Subir documento</button>
+      </div>
       ${_documents.length === 0
         ? '<div class="card p-10 text-center text-gray-400">No hay documentos en este proyecto</div>'
-        : _documents.map(d => `
+        : _documents.map(d => {
+          const dir = ['ADG','GG'].includes(String(d.origen_area || '').toUpperCase());
+          return `
           <div class="card p-4 flex items-center gap-4">
             <div class="w-10 h-10 bg-green-50 rounded-lg flex items-center justify-center shrink-0 text-xl">${fileIcon(d.file_name)}</div>
             <div class="flex-1 min-w-0">
-              <p class="font-medium text-gray-900 text-sm">${esc(d.title)}</p>
-              <p class="text-xs text-gray-500">${esc(d.category)} · ${esc(d.file_name||'Sin archivo')}</p>
+              <div class="flex items-center gap-2 flex-wrap">
+                <p class="font-medium text-gray-900 text-sm">${esc(d.title)}</p>
+                ${origen(d)}
+              </div>
+              <p class="text-xs text-gray-500">${esc(CATS[d.category] || d.category)} · ${esc(d.file_name||'Sin archivo')}${d.created_by_name ? ` · ${esc(d.created_by_name)}` : ''}${d.created_at ? ` · ${fmtDate(d.created_at,'dd/MM/yy')}` : ''}</p>
+              ${d.description ? `<p class="text-xs text-gray-400 mt-0.5 line-clamp-2">${esc(d.description)}</p>` : ''}
             </div>
             ${d.file_path ? `<button class="preview-file-btn btn-secondary text-xs py-1" data-type="documents" data-id="${d.id}" data-name="${esc(d.file_name||d.title)}">${icon('visibility',14)} Ver</button>` : ''}
-          </div>`).join('')}
+            ${dir ? `<button class="doc-del-btn p-1.5 rounded-lg hover:bg-red-50 text-gray-300 hover:text-red-600" title="Eliminar" data-id="${d.id}" data-title="${esc(d.title)}">${icon('delete',18)}</button>` : ''}
+          </div>`; }).join('')}
     </div>`;
     attachPreviewListeners(c);
+
+    document.getElementById('doc-subir-btn').addEventListener('click', () => {
+      showModal('Subir documento al proyecto', `
+        <form id="doc-subir-form" class="space-y-3">
+          <div><label class="label">Título *</label><input class="input" name="title" required maxlength="200"></div>
+          <div><label class="label">Categoría</label>
+            <select class="input" name="category">${Object.entries(CATS).map(([k,v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
+          <div><label class="label">Descripción</label><textarea class="input" name="description" rows="2"></textarea></div>
+          <div><label class="label">Archivo *</label><input class="input" type="file" name="file" required></div>
+          <p class="text-xs text-gray-400">Quedará registrado como subido desde tu área (ADG o GG) y con tu nombre.</p>
+        </form>`, 'md', `
+        <div class="flex justify-end gap-2">
+          <button class="btn-secondary" id="doc-subir-cancel">Cancelar</button>
+          <button class="btn-primary" id="doc-subir-ok">${icon('upload',16)} Subir</button>
+        </div>`);
+      document.getElementById('doc-subir-cancel').addEventListener('click', closeModal);
+      document.getElementById('doc-subir-ok').addEventListener('click', async e => {
+        const form = document.getElementById('doc-subir-form');
+        if (!form.reportValidity()) return;
+        const fd = new FormData(form);
+        fd.append('project_id', _id);
+        const btn = e.currentTarget; btn.disabled = true; btn.textContent = 'Subiendo…';
+        try {
+          await api.post('/documents', fd);
+          _documents = await api.get('/documents', { project_id: _id });
+          closeModal(); toast('Documento subido');
+          renderPage();
+        } catch (err) {
+          toast(err.message || 'No se pudo subir', 'error');
+          btn.disabled = false; btn.textContent = 'Subir';
+        }
+      });
+    });
+
+    c.querySelectorAll('.doc-del-btn').forEach(b => b.addEventListener('click', () => {
+      confirmModal(`¿Eliminar el documento "${esc(b.dataset.title)}"?`).then(async ok => {
+        if (!ok) return;
+        try {
+          await api.delete(`/documents/${b.dataset.id}`);
+          _documents = _documents.filter(x => x.id !== b.dataset.id);
+          toast('Documento eliminado'); renderPage();
+        } catch (err) { toast(err.message || 'No se pudo eliminar', 'error'); }
+      });
+    }));
   }
 
   if (_tab === 'whatsapp') {
