@@ -6,7 +6,7 @@ import {
   TIPOS_DOC, TIPOS_CREABLES, CLASE_ETIQUETA, PLANTILLAS, CLASIFICACIONES, AREAS, NOMBRES_AREAS,
   nombreTipo, rutaTipo, codigoProvisional, renderPestana, wirePestana, previewContenido,
 } from './documentacion-plantillas.js?v=20261202';
-import { abrirCronograma, PLAN_PROGRAMABLE } from './cronograma-plan.js?v=20261205';
+import { abrirCronograma, PLAN_PROGRAMABLE } from './cronograma-plan.js?v=20261205b';
 
 // Ruta del m\u00f3dulo en el panel (la API conserva /informes-estado)
 const BASE = '/documentacion';
@@ -304,8 +304,8 @@ function emptyState(hasFilters) {
   </div>`;
 }
 
-/* Plan aprobado con código: sus metas se pueden llevar al Calendario */
-const planProgramable = inf => inf.tipo_doc === 'PLN' && inf.codigo && PLAN_PROGRAMABLE.includes(inf.doc_estado);
+/* Documento aprobado con código: sus metas o programaciones con fecha se pueden llevar al Calendario */
+const planProgramable = inf => !!inf.codigo && PLAN_PROGRAMABLE.includes(inf.doc_estado);
 
 function vencido(inf) {
   if (!inf.fecha_limite || !['borrador', 'EN RUTA', 'OBSERVADO', 'en_revision'].includes(estadoClave(inf))) return false;
@@ -674,7 +674,7 @@ function mountDetalle(inf, dat) {
       <div class="flex shrink-0 flex-wrap items-center gap-2">
         ${inf.project_id && esEstadoProyecto(inf) && editable ? `<button id="btn-importar-proyecto" class="btn-secondary whitespace-nowrap">${icon('sync', 16)} Completar desde proyecto</button>` : ''}
         ${antiguo ? `<button id="btn-estado" class="btn-secondary whitespace-nowrap">${icon('swap_horiz',16)} Cambiar estado</button>` : ''}
-        ${planProgramable(inf) ? `<button id="btn-cronograma" class="btn-primary whitespace-nowrap" title="Programar las metas del plan en el Calendario y avisar al responsable">${icon('event_note',16)} Cronograma</button>` : ''}
+        ${planProgramable(inf) ? `<button id="btn-cronograma" class="btn-primary whitespace-nowrap" title="Programar las metas y fechas del documento en el Calendario y avisar a los responsables">${icon('event_note',16)} Cronograma</button>` : ''}
         <button id="btn-duplicar" class="btn-secondary whitespace-nowrap" title="Copiar el contenido en un borrador nuevo">${icon('content_copy',16)} Duplicar</button>
         <button id="btn-preview" class="btn-secondary whitespace-nowrap">${icon('print',16)} Vista previa</button>
         ${borrador && inf.puede_emitir !== false ? `<button id="btn-emitir" class="btn-primary whitespace-nowrap">${icon('send',16)} Emitir</button>` : ''}
