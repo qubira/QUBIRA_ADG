@@ -151,9 +151,9 @@ function seccionHtml(s, i) {
           <select class="crono-area-todas ${PILL_ADD}" aria-label="Derivar todas las marcadas a un área">${opcionesArea([], '＋ Derivar a área')}</select>
           <select class="crono-add-todas ${PILL_ADD}" aria-label="Agregar un responsable a todas las marcadas">${opcionesAgregar([], '＋ Agregar responsable')}</select>
         </div>` : ''}
-        <div class="${s.publicaciones ? 'max-h-[28rem] overflow-y-auto' : ''} overflow-x-auto">
+        <div class="max-h-[26rem] overflow-auto">
           <table class="w-full min-w-[56rem] text-sm">
-            <thead class="${s.publicaciones ? 'sticky top-0 z-10' : ''} bg-white"><tr class="border-b border-gray-200 text-left text-[10.5px] font-semibold uppercase tracking-wider text-gray-400">
+            <thead class="sticky top-0 z-10 bg-white shadow-[0_1px_0_#e5e7eb]"><tr class="border-b border-gray-200 text-left text-[10.5px] font-semibold uppercase tracking-wider text-gray-400">
               <th class="py-2 pl-3 pr-2 w-8"></th><th class="py-2 pr-4">${s.publicaciones ? 'Publicación' : i === 0 ? 'Meta' : 'Detalle'}</th><th class="py-2 pr-3 w-40">${s.publicaciones ? 'Hora' : 'Fecha y hora'}</th><th class="py-2 pr-3 w-44">Derivado a</th><th class="py-2 pr-3 w-64">Responsables</th>
             </tr></thead>
             ${s.publicaciones ? cuerpoPublicaciones(s) : `<tbody>${s.metas.map(m => filaHtml(s, m)).join('')}</tbody>`}
