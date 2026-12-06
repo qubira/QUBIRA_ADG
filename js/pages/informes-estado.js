@@ -652,6 +652,7 @@ function mountDetalle(inf, dat) {
   const borrador = !inf.doc_id && inf.estado === 'borrador';
   const antiguo = !inf.doc_id && inf.estado !== 'borrador';
   const editable = inf.editable !== false;
+  const oculto = !!inf.oculto_por_edicion;
 
   app.innerHTML = `
     <div class="sticky top-0 z-20 -mt-2 space-y-2 bg-gray-50 pt-2 pb-3">
@@ -675,14 +676,14 @@ function mountDetalle(inf, dat) {
         ${inf.project_id && esEstadoProyecto(inf) && editable ? `<button id="btn-importar-proyecto" class="btn-secondary whitespace-nowrap">${icon('sync', 16)} Completar desde proyecto</button>` : ''}
         ${antiguo ? `<button id="btn-estado" class="btn-secondary whitespace-nowrap">${icon('swap_horiz',16)} Cambiar estado</button>` : ''}
         ${planProgramable(inf) ? `<button id="btn-cronograma" class="btn-primary whitespace-nowrap" title="Programar las metas y fechas del documento en el Calendario y avisar a los responsables">${icon('event_note',16)} Cronograma</button>` : ''}
-        <button id="btn-duplicar" class="btn-secondary whitespace-nowrap" title="Copiar el contenido en un borrador nuevo">${icon('content_copy',16)} Duplicar</button>
-        <button id="btn-preview" class="btn-secondary whitespace-nowrap">${icon('print',16)} Vista previa</button>
+        ${oculto ? '' : `<button id="btn-duplicar" class="btn-secondary whitespace-nowrap" title="Copiar el contenido en un borrador nuevo">${icon('content_copy',16)} Duplicar</button>
+        <button id="btn-preview" class="btn-secondary whitespace-nowrap">${icon('print',16)} Vista previa</button>`}
         ${borrador && inf.puede_emitir !== false ? `<button id="btn-emitir" class="btn-primary whitespace-nowrap">${icon('send',16)} Emitir</button>` : ''}
         <span id="save-status" role="status" class="min-h-4 basis-full text-xs text-gray-500 lg:text-right"></span>
       </div>
     </header>
 
-    <nav class="card flex gap-1 overflow-x-auto p-1.5" aria-label="Secciones del documento">
+    <nav class="card ${oculto ? 'hidden' : 'flex'} gap-1 overflow-x-auto p-1.5" aria-label="Secciones del documento">
       ${tabs.map(t => `
         <button data-tab="${t.id}" aria-pressed="${_tab === t.id}" class="tab-btn shrink-0 rounded-md px-3 py-2 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 aria-pressed:bg-primary-50 aria-pressed:text-primary-700">
           ${t.label}
@@ -701,7 +702,7 @@ function mountDetalle(inf, dat) {
 
     <!-- Panel de tab -->
     <div id="tab-panel" class="card p-4 sm:p-6 overflow-x-auto">
-      ${renderTab(_tab, inf, dat)}
+      ${oculto ? renderOcultoPorEdicion(inf) : renderTab(_tab, inf, dat)}
     </div>
   `;
 
@@ -724,9 +725,9 @@ function mountDetalle(inf, dat) {
   });
 
   document.getElementById('btn-estado')?.addEventListener('click', openCambiarEstadoModal);
-  document.getElementById('btn-preview').addEventListener('click', openPreview);
+  document.getElementById('btn-preview')?.addEventListener('click', openPreview);
   document.getElementById('btn-cronograma')?.addEventListener('click', () => abrirCronograma(inf.codigo));
-  document.getElementById('btn-duplicar').addEventListener('click', e => { flushAutosave(); duplicarDocumento(inf.id, e.currentTarget); });
+  document.getElementById('btn-duplicar')?.addEventListener('click', e => { flushAutosave(); duplicarDocumento(inf.id, e.currentTarget); });
   document.getElementById('btn-emitir')?.addEventListener('click', emitirDocumento);
   document.getElementById('btn-add-brecha').addEventListener('click', agregarBrecha);
   wirePanelRuta(inf);
@@ -749,8 +750,24 @@ function mountDetalle(inf, dat) {
   });
 
   if (!editable) document.getElementById('acciones-brechas').classList.replace('flex', 'hidden');
+  if (oculto) {
+    document.getElementById('acciones-brechas').classList.replace('flex', 'hidden');
+    document.getElementById('btn-recargar-edicion')?.addEventListener('click', () => renderDetalle(inf.id));
+    return;
+  }
   wireTab(_tab);
   aplicarBloqueo();
+}
+
+/* Mientras el autor actualiza el documento, quien sigue en la ruta no ve el contenido */
+function renderOcultoPorEdicion(inf) {
+  const e = inf.edicion || {};
+  return `<div class="flex flex-col items-center gap-3 py-10 text-center" role="status">
+    <span class="text-amber-600" aria-hidden="true">${icon('edit_document', 40)}</span>
+    <h2 class="text-base font-semibold text-gray-900">El autor está actualizando este documento</h2>
+    <p class="max-w-md text-sm text-gray-600"><strong>${esc(e.edicion_por || 'Quien lo creó')}</strong> abrió la edición${e.edicion_desde ? ` a las ${esc(fmtDateTime(e.edicion_desde))}` : ''}. Cuando termine recibirás un aviso y podrás ver la versión nueva y marcarla. Mientras tanto no se puede revisar ni observar.</p>
+    <button type="button" id="btn-recargar-edicion" class="btn-secondary text-sm">${icon('refresh', 16)} Volver a comprobar</button>
+  </div>`;
 }
 
 /* Repinta la pestaña actual y la vuelve a conectar */
@@ -810,20 +827,28 @@ function renderPanelRuta(inf) {
   const observaciones = ruta.filter(p => ['OBSERVA', 'RECHAZA'].includes(p.accion) && p.comentario);
   const esCreador = String(inf.creado_por_usuario || '').toLowerCase() === String(inf.usuario_actual || '').toLowerCase();
   const pasos = ruta.filter(p => p.planificado || ['CREA', 'OBSERVA', 'RECHAZA', 'ARCHIVA', 'ANULA'].includes(p.accion));
+  const ed = inf.edicion || {};
+  const bloqueada = estado === 'EN RUTA' && ed.en_edicion; // nadie actúa mientras el autor edita
+  const quienSigue = pendiente ? pendiente.area : 'la siguiente área';
   return `<section class="card mb-3 px-4 py-3" aria-labelledby="titulo-ruta">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h2 id="titulo-ruta" class="flex items-center gap-2 text-sm font-semibold text-gray-900">${icon('alt_route', 18)} Ruta del documento</h2>
       <div class="flex flex-wrap gap-2" id="acciones-ruta">
-        ${estado === 'EN RUTA' && pendiente ? (pendiente.accion === 'REVISA'
+        ${ed.mia ? `<button class="btn-primary text-sm" data-ruta="TERMINAR_EDICION">${icon('done_all', 16)} Terminar edición</button>` : ''}
+        ${ed.puede_editar && !ed.en_edicion ? `<button class="btn-secondary text-sm" data-ruta="EDITAR" title="Puedes corregirlo mientras ${esc(quienSigue)} no lo revise">${icon('edit', 16)} Editar</button>` : ''}
+        ${estado === 'EN RUTA' && pendiente && !bloqueada ? (pendiente.accion === 'REVISA'
           ? `<button class="btn-primary text-sm" data-ruta="REVISA">${icon('task_alt', 16)} Revisado</button>`
           : `<button class="btn-primary text-sm" data-ruta="APRUEBA">${icon('verified', 16)} Aprobar</button>`) : ''}
-        ${estado === 'EN RUTA' && pendiente ? `<button class="btn-secondary text-sm" data-ruta="OBSERVA">${icon('feedback', 16)} Observar</button>` : ''}
-        ${estado === 'EN RUTA' && pendiente?.accion === 'APRUEBA' ? `<button class="btn-secondary text-sm text-red-700" data-ruta="RECHAZA">${icon('block', 16)} Rechazar</button>` : ''}
+        ${estado === 'EN RUTA' && pendiente && !bloqueada ? `<button class="btn-secondary text-sm" data-ruta="OBSERVA">${icon('feedback', 16)} Observar</button>` : ''}
+        ${estado === 'EN RUTA' && pendiente?.accion === 'APRUEBA' && !bloqueada ? `<button class="btn-secondary text-sm text-red-700" data-ruta="RECHAZA">${icon('block', 16)} Rechazar</button>` : ''}
         ${estado === 'OBSERVADO' && esCreador ? `<button class="btn-primary text-sm" data-ruta="REENVIAR">${icon('send', 16)} Corregido: reenviar</button>` : ''}
         ${estado === 'APROBADO' ? `<button class="btn-secondary text-sm" data-ruta="ARCHIVA">${icon('archive', 16)} Archivar</button>` : ''}
         ${!['ANULADO', 'RECHAZADO'].includes(estado) ? `<button class="btn-secondary text-sm text-red-700" data-ruta="ANULAR">${icon('cancel', 16)} Anular</button>` : ''}
       </div>
     </div>
+    ${ed.mia ? `<p class="mt-3 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900" role="status">${icon('edit', 16)} <strong>Estás editando el documento.</strong> Los cambios se guardan solos. Mientras editas, ${esc(quienSigue)} no lo ve ni puede marcarlo. Cuando acabes pulsa <strong>Terminar edición</strong> y se le avisará para que revise la versión nueva.</p>` : ''}
+    ${bloqueada && !ed.mia ? `<p class="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="status">${icon('lock', 16)} <strong>${esc(ed.edicion_por || 'El autor')}</strong> está actualizando el documento. Cuando termine podrás verlo y marcarlo.</p>` : ''}
+    ${ed.puede_editar && !ed.en_edicion ? `<p class="mt-2 text-xs text-gray-500">Puedes editarlo mientras ${esc(quienSigue)} no lo haya revisado.</p>` : ''}
     <ol class="mt-3 flex flex-wrap items-stretch gap-2 text-xs">
       ${pasos.map(p => {
         const hecho = !!p.fecha;
@@ -866,6 +891,15 @@ function wirePanelRuta(inf) {
         boton.disabled = true;
         await api.post(`/documentos/${codigo}/anular`, { motivo });
         toast('Documento anulado');
+      } else if (accion === 'EDITAR') {
+        boton.disabled = true;
+        await api.post(`/documentos/${codigo}/edicion`, { abrir: true });
+        toast('Edición abierta: mientras editas nadie puede revisarlo');
+      } else if (accion === 'TERMINAR_EDICION') {
+        boton.disabled = true;
+        await flushAutosave();
+        await api.post(`/documentos/${codigo}/edicion`, { abrir: false });
+        toast('Versión actualizada: se avisó a quien revisa');
       } else if (accion === 'REENVIAR') {
         boton.disabled = true;
         await flushAutosave();
@@ -878,12 +912,14 @@ function wirePanelRuta(inf) {
           if (!ok) return;
         }
         boton.disabled = true;
-        await api.post(`/documentos/${codigo}/ruta`, { accion, comentario });
+        await api.post(`/documentos/${codigo}/ruta`, { accion, comentario, revision: inf.edicion ? inf.edicion.revision : undefined });
         toast('Ruta actualizada');
       }
       renderDetalle(inf.id);
     } catch (err) {
       toast(err.message, 'error');
+      // Si el autor cambió el documento o lo está editando, se recarga para ver la versión vigente
+      if (/actualiz/i.test(err.message || '')) { renderDetalle(inf.id); return; }
       if (boton.isConnected) boton.disabled = false;
     }
   });
@@ -896,7 +932,7 @@ async function emitirDocumento() {
   const tipo = TIPOS_DOC[inf.tipo_doc] || {};
   if (tipo.destino && !inf.area_destino) { toast('Elige el área destino en Portada antes de emitir', 'error'); return; }
   const ok = await confirmModal(
-    `Se asignará el código <strong>${esc(inf.area || PANEL)}-${esc(inf.tipo_doc)}${inf.tipo_doc === 'FMT' ? '' : '-' + new Date().getFullYear()}-…</strong> y el documento seguirá su ruta:<br><span class="text-sm">${esc(rutaPrevista(inf, dat))}</span>.<br><br>Después de emitir no se edita (salvo que lo observen). ¿Emitir ahora?`,
+    `Se asignará el código <strong>${esc(inf.area || PANEL)}-${esc(inf.tipo_doc)}${inf.tipo_doc === 'FMT' ? '' : '-' + new Date().getFullYear()}-…</strong> y el documento seguirá su ruta:<br><span class="text-sm">${esc(rutaPrevista(inf, dat))}</span>.<br><br>Podrás editarlo mientras la primera área no lo revise; después ya no se edita (salvo que lo observen). ¿Emitir ahora?`,
     { title: `Emitir ${nombreTipo(inf.tipo_doc).toLowerCase()}`, confirmLabel: 'Emitir', danger: false }
   );
   if (!ok) return;

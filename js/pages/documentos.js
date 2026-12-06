@@ -16,7 +16,7 @@ const ESTADO_COLOR = {
   ARCHIVADO: 'bg-slate-200 text-slate-700', CERRADO: 'bg-slate-200 text-slate-700', INACTIVO: 'bg-slate-200 text-slate-700',
   ANULADO: 'bg-red-100 text-red-700', RECHAZADO: 'bg-red-100 text-red-700',
 };
-const ACCION_TXT = { CREA: 'Creó', REVISA: 'Revisó', OBSERVA: 'Observó', APRUEBA: 'Aprobó', RECHAZA: 'Rechazó', ARCHIVA: 'Archivó', ANULA: 'Anuló' };
+const ACCION_TXT = { EDITA: 'Editó', CREA: 'Creó', REVISA: 'Revisó', OBSERVA: 'Observó', APRUEBA: 'Aprobó', RECHAZA: 'Rechazó', ARCHIVA: 'Archivó', ANULA: 'Anuló' };
 const PENDIENTE_TXT = { REVISA: 'Revisión', APRUEBA: 'Aprobación' };
 // Tipos que se emiten desde este registro; los demás los emite su módulo (constancias en ORH, proformas y clientes en ODN…)
 const TIPOS_REGISTRO = ['INF', 'MEM', 'PLN', 'SOL', 'ACT', 'CTR', 'CLG', 'FMT'];
@@ -138,7 +138,9 @@ async function abrirDetalle(codigo) {
   const acciones = [];
   const btn = (accion, texto, cls = 'btn-secondary') => acciones.push(`<button class="${cls}" data-act="${accion}">${texto}</button>`);
   if (d.estado === 'BORRADOR' && mio) { btn('emitir', 'Emitir (asignar código)', 'btn-primary'); btn('eliminar', 'Eliminar borrador', 'btn-danger'); }
-  if (d.estado === 'EN RUTA' && d.pendiente && !mio) { // nadie revisa ni aprueba lo que creó
+  // Mientras el autor actualiza el documento (candado de 30 min sin guardar), nadie lo marca
+  const enEdicion = d.estado === 'EN RUTA' && d.edicion_por && d.edicion_latido && (Date.now() - new Date(d.edicion_latido).getTime() < 30 * 60000);
+  if (d.estado === 'EN RUTA' && d.pendiente && !mio && !enEdicion) { // nadie revisa ni aprueba lo que creó
     if (d.pendiente.accion === 'REVISA') btn('REVISA', 'Revisado ✓', 'btn-primary');
     if (d.pendiente.accion === 'APRUEBA') btn('APRUEBA', 'Aprobar ✓', 'btn-primary');
     btn('OBSERVA', 'Observar');
@@ -177,6 +179,7 @@ async function abrirDetalle(codigo) {
       ${d.area_destino ? `<span class="badge bg-gray-100 text-gray-600">Destino: ${esc(d.area_destino)}</span>` : ''}
       ${/^https:\/\//i.test(d.enlace_externo || '') ? `<a class="badge bg-blue-50 text-blue-700" href="${esc(d.enlace_externo)}" target="_blank" rel="noopener">Abrir en Drive ↗</a>` : ''}
     </div>
+    ${enEdicion ? `<p class="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="status"><b>${esc(d.edicion_por)}</b> está actualizando el documento. Cuando termine recibirás un aviso y podrás ver la versión nueva y marcarla.</p>` : ''}
     <h4 class="text-sm font-semibold text-gray-700 mb-2">Ruta</h4>
     <ol class="border-l-2 border-gray-200 ml-2 mb-4">${ruta.map(p => `
       <li class="ml-4 mb-3 relative">
@@ -198,7 +201,7 @@ async function accion(d, act) {
     let r;
     if (act === 'emitir') r = await api.post(`/documentos/${d.id}/emitir`);
     else if (act === 'eliminar') { await api.delete(`/documentos/${d.id}`); toast('Borrador eliminado'); closeModal(); return render(); }
-    else if (['REVISA', 'APRUEBA', 'OBSERVA', 'RECHAZA', 'ARCHIVA'].includes(act)) r = await api.post(`/documentos/${cod}/ruta`, { accion: act, comentario });
+    else if (['REVISA', 'APRUEBA', 'OBSERVA', 'RECHAZA', 'ARCHIVA'].includes(act)) r = await api.post(`/documentos/${cod}/ruta`, { accion: act, comentario, revision: d.revision });
     else if (act === 'reenviar') r = await api.post(`/documentos/${cod}/reenviar`, { comentario });
     else if (act === 'version') r = await api.post(`/documentos/${cod}/version`, { comentario });
     else if (act === 'aceptar') r = await api.post(`/documentos/${cod}/aceptar`);
@@ -212,7 +215,10 @@ async function accion(d, act) {
     abrirDetalle(r && r.data && r.data.codigo ? r.data.codigo : (d.codigo || d.id));
     contarPendientes();
     if (tab === 'registro') cargarTabla(); else if (tab === 'pendientes') pintarPendientes();
-  } catch (e) { toast(e.message, 'error'); }
+  } catch (e) {
+    toast(e.message, 'error');
+    if (/actualiz/i.test(e.message || '') && d.codigo) abrirDetalle(d.codigo); // ver la versión vigente
+  }
 }
 
 /* ─── Nuevo documento ──────────────────────────────────────────────── */
