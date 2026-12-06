@@ -364,7 +364,12 @@ function renderTabContent() {
   }
 
   if (_tab === 'documents') {
-    const CATS = { general:'General', technical:'Técnico', legal:'Legal', financial:'Financiero', report:'Informe', manual:'Manual', other:'Otro' };
+    const CATS = CATS_DOC;
+    const SIGLA = { acta:'ACT', memorando:'MEM', solicitud:'SOL', plan:'PLN', formato:'FMT' };
+    const GRUPOS = [
+      ['Informe (INF)', ['report','technical','financial','legal','manual','general','other']],
+      ['Otros documentos', ['acta','memorando','solicitud','plan','formato']],
+    ];
     const origen = d => {
       const a = String(d.origen_area || '').toUpperCase();
       if (a === 'ADG') return '<span class="badge bg-purple-50 text-purple-700 border border-purple-200">Subido desde ADG</span>';
@@ -378,23 +383,44 @@ function renderTabContent() {
         <button id="doc-subir-btn" class="btn-primary text-sm">${icon('upload_file',16)} Subir documento</button>
       </div>
       ${_documents.length === 0
-        ? '<div class="card p-10 text-center text-gray-400">No hay documentos en este proyecto</div>'
-        : _documents.map(d => {
-          const dir = ['ADG','GG'].includes(String(d.origen_area || '').toUpperCase());
-          return `
-          <div class="card p-4 flex items-center gap-4">
-            <div class="w-10 h-10 bg-green-50 rounded-lg flex items-center justify-center shrink-0 text-xl">${fileIcon(d.file_name)}</div>
-            <div class="flex-1 min-w-0">
-              <div class="flex items-center gap-2 flex-wrap">
-                <p class="font-medium text-gray-900 text-sm">${esc(d.title)}</p>
-                ${origen(d)}
-              </div>
-              <p class="text-xs text-gray-500">${esc(CATS[d.category] || d.category)} · ${esc(d.file_name||'Sin archivo')}${d.created_by_name ? ` · ${esc(d.created_by_name)}` : ''}${d.created_at ? ` · ${fmtDate(d.created_at,'dd/MM/yy')}` : ''}</p>
-              ${d.description ? `<p class="text-xs text-gray-400 mt-0.5 line-clamp-2">${esc(d.description)}</p>` : ''}
+        ? `<div class="card p-10 text-center">
+             <div class="w-12 h-12 mx-auto rounded-full bg-gray-100 text-gray-400 flex items-center justify-center mb-3">${icon('folder_open',24)}</div>
+             <p class="text-gray-500 text-sm">No hay documentos en este proyecto</p>
+           </div>`
+        : `<div class="card overflow-hidden">
+            <div class="hidden md:grid grid-cols-[minmax(150px,170px)_1fr_150px_110px] gap-4 px-4 py-2 bg-gray-50 border-b border-gray-100 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+              <span>Código</span><span>Documento</span><span>Origen</span><span class="text-right">Acciones</span>
             </div>
-            ${d.file_path ? `<button class="preview-file-btn btn-secondary text-xs py-1" data-type="documents" data-id="${d.id}" data-name="${esc(d.file_name||d.title)}">${icon('visibility',14)} Ver</button>` : ''}
-            ${dir ? `<button class="doc-del-btn p-1.5 rounded-lg hover:bg-red-50 text-gray-300 hover:text-red-600" title="Eliminar" data-id="${d.id}" data-title="${esc(d.title)}">${icon('delete',18)}</button>` : ''}
-          </div>`; }).join('')}
+            ${_documents.map(d => {
+              const dir = ['ADG','GG'].includes(String(d.origen_area || '').toUpperCase());
+              const ext = String(d.file_name || '').split('.').pop().toUpperCase();
+              return `
+              <div class="grid md:grid-cols-[minmax(150px,170px)_1fr_150px_110px] gap-2 md:gap-4 items-center px-4 py-3 border-b border-gray-100 last:border-0 hover:bg-slate-50/70">
+                <div>
+                  ${d.codigo
+                    ? `<span class="inline-block font-mono text-[12px] font-bold text-teal-800 bg-teal-50 border border-teal-200 rounded px-2 py-0.5 whitespace-nowrap">${esc(d.codigo)}</span>`
+                    : '<span class="text-[11px] text-gray-400 italic">Asignando código…</span>'}
+                  <p class="text-[10px] text-gray-400 mt-1">v${d.version || 1}.0 · ${esc(d.detalle || CATS[d.category] || '')}</p>
+                </div>
+                <div class="flex items-start gap-3 min-w-0">
+                  <div class="w-9 h-9 bg-slate-100 rounded-lg flex flex-col items-center justify-center shrink-0 text-base leading-none">${fileIcon(d.file_name)}<span class="text-[8px] font-bold text-slate-500 mt-0.5">${esc(ext.slice(0,4))}</span></div>
+                  <div class="min-w-0">
+                    <p class="font-medium text-gray-900 text-sm truncate" title="${esc(d.title)}">${esc(d.title)}</p>
+                    <p class="text-[11px] text-gray-500 truncate" title="${esc(d.file_name||'')}">${esc(CATS[d.category] || d.category)} · ${esc(d.file_name||'Sin archivo')}</p>
+                    ${d.description ? `<p class="text-[11px] text-gray-400 mt-0.5 line-clamp-2">${esc(d.description)}</p>` : ''}
+                  </div>
+                </div>
+                <div class="text-[11px] text-gray-500 space-y-1">
+                  ${origen(d)}
+                  <p class="truncate">${esc(d.created_by_name || '—')}${d.created_at ? ` · ${fmtDate(d.created_at,'dd/MM/yy')}` : ''}</p>
+                </div>
+                <div class="flex md:justify-end items-center gap-1">
+                  ${d.file_path ? `<button class="preview-file-btn btn-secondary text-xs py-1" data-type="documents" data-id="${d.id}" data-name="${esc(d.file_name||d.title)}">${icon('visibility',14)} Ver</button>` : ''}
+                  ${dir ? `<button class="doc-del-btn p-1.5 rounded-lg hover:bg-red-50 text-gray-300 hover:text-red-600" title="Eliminar" data-id="${d.id}" data-title="${esc(d.title)}">${icon('delete',18)}</button>` : ''}
+                </div>
+              </div>`; }).join('')}
+          </div>`}
+      <p class="text-[11px] text-gray-400 flex items-center gap-1">${icon('lock',12)} Ver es libre. Para descargar o imprimir se pide tu verificación en dos pasos, y la copia sale con marca de agua.</p>
     </div>`;
     attachPreviewListeners(c);
 
@@ -403,15 +429,24 @@ function renderTabContent() {
         <form id="doc-subir-form" class="space-y-3">
           <div><label class="label">Título *</label><input class="input" name="title" required maxlength="200"></div>
           <div><label class="label">Categoría</label>
-            <select class="input" name="category">${Object.entries(CATS).map(([k,v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
+            <select class="input" name="category" id="doc-cat">${GRUPOS.map(([g, ks]) => `<optgroup label="${g}">${ks.map(k => `<option value="${k}">${CATS[k]}${SIGLA[k] ? ` (${SIGLA[k]})` : ''}</option>`).join('')}</optgroup>`).join('')}</select>
+            <p class="text-[11px] text-gray-500 mt-1">Código que se asignará: <span id="doc-cod-prev" class="font-mono font-semibold text-teal-700"></span></p></div>
           <div><label class="label">Descripción</label><textarea class="input" name="description" rows="2"></textarea></div>
           <div><label class="label">Archivo *</label><input class="input" type="file" name="file" required></div>
-          <p class="text-xs text-gray-400">Quedará registrado como subido desde tu área (ADG o GG) y con tu nombre.</p>
+          <p class="text-xs text-gray-400">El código lo asigna el sistema al subir, según la norma de codificación (ÁREA-TIPO-AAAA-NNN). Quedará registrado como subido desde tu área y con tu nombre.</p>
         </form>`, 'md', `
         <div class="flex justify-end gap-2">
           <button class="btn-secondary" id="doc-subir-cancel">Cancelar</button>
           <button class="btn-primary" id="doc-subir-ok">${icon('upload',16)} Subir</button>
         </div>`);
+      const me = JSON.parse(localStorage.getItem('user') || 'null') || {};
+      const miArea = String(me.area || (location.pathname.includes('gg') ? 'GG' : 'ADG')).toUpperCase();
+      const prev = () => {
+        const k = document.getElementById('doc-cat').value;
+        const t = SIGLA[k] || 'INF';
+        document.getElementById('doc-cod-prev').textContent = t === 'FMT' ? `${miArea}-FMT-NN` : `${miArea}-${t}-${new Date().getFullYear()}-NNN`;
+      };
+      document.getElementById('doc-cat').addEventListener('change', prev); prev();
       document.getElementById('doc-subir-cancel').addEventListener('click', closeModal);
       document.getElementById('doc-subir-ok').addEventListener('click', async e => {
         const form = document.getElementById('doc-subir-form');
@@ -420,9 +455,9 @@ function renderTabContent() {
         fd.append('project_id', _id);
         const btn = e.currentTarget; btn.disabled = true; btn.textContent = 'Subiendo…';
         try {
-          await api.post('/documents', fd);
+          const r = await api.post('/documents', fd);
           _documents = await api.get('/documents', { project_id: _id });
-          closeModal(); toast('Documento subido');
+          closeModal(); toast(r?.codigo ? `Documento subido con código ${r.codigo}` : 'Documento subido');
           renderPage();
         } catch (err) {
           toast(err.message || 'No se pudo subir', 'error');
@@ -1865,10 +1900,38 @@ function attachPreviewListeners(container) {
     btn.addEventListener('click', async () => {
       try {
         const { url } = await api.get(`/${btn.dataset.type}/${btn.dataset.id}/file`);
-        previewFile(url, btn.dataset.name);
+        previewFile(url, btn.dataset.name, metaVisor(btn.dataset.type, btn.dataset.id));
       } catch (err) { toast(err.message || 'Error al abrir el archivo', 'error'); }
     });
   });
+}
+
+/* Datos del membrete del visor oficial para un documento o contrato del proyecto */
+const CATS_DOC = {
+  general: 'Informe general', report: 'Informe', technical: 'Informe técnico', financial: 'Informe financiero',
+  legal: 'Informe legal', manual: 'Manual', other: 'Otro documento', acta: 'Acta', memorando: 'Memorando',
+  solicitud: 'Solicitud', plan: 'Plan', formato: 'Formato',
+};
+function metaVisor(tipo, id) {
+  const fecha = f => f ? new Date(f).toLocaleDateString('es-PE', { timeZone: 'America/Lima' }) : '';
+  const proyecto = _project?.name ? `Proyecto ${_project.name}` : '';
+  if (tipo === 'documents') {
+    const d = _documents.find(x => String(x.id) === String(id)) || {};
+    const origen = String(d.origen_area || 'OTI').toUpperCase();
+    return {
+      titulo: d.title, subtitulo: [CATS_DOC[d.category] || 'Documento', proyecto].filter(Boolean).join(' – '),
+      codigo: d.codigo || '', version: `${d.version || 1}.0`, fecha: fecha(d.created_at),
+      areas: [...new Set([origen, 'OTI', 'ADG', 'GG'])].join(' · '),
+      restriccion: 'Uso restringido',
+      autorizar: (accion, code) => api.post(`/documents/${id}/descarga`, { accion, code }),
+    };
+  }
+  const ct = _contracts.find(x => String(x.id) === String(id)) || {};
+  return {
+    titulo: ct.title, subtitulo: ['Contrato', proyecto].filter(Boolean).join(' – '),
+    codigo: ct.codigo || '', version: '1.0', fecha: fecha(ct.created_at),
+    areas: 'ODN · ODACL · ADG', restriccion: 'Uso restringido',
+  };
 }
 
 function fileIcon(name) {

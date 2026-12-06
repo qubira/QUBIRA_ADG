@@ -93,7 +93,13 @@ function renderPage() {
   document.querySelectorAll('.preview-c-btn').forEach(btn => btn.addEventListener('click', async () => {
     try {
       const { url } = await api.get(`/contracts/${btn.dataset.id}/file`);
-      previewFile(url, btn.dataset.name);
+      const ct = _contracts.find(x => String(x.id) === btn.dataset.id) || {};
+      previewFile(url, btn.dataset.name, {
+        titulo: ct.title || btn.dataset.name, subtitulo: ct.project_name ? `Contrato · Proyecto ${ct.project_name}` : 'Contrato',
+        codigo: ct.codigo || '', version: '1.0', areas: 'ODN · ODACL · ADG',
+        fecha: ct.created_at ? new Date(ct.created_at).toLocaleDateString('es-PE', { timeZone: 'America/Lima' }) : '',
+        restriccion: 'Uso restringido',
+      });
     } catch (err) { toast(err.message || 'Error al abrir el archivo', 'error'); }
   }));
 }
