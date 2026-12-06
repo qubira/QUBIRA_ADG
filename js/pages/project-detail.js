@@ -602,7 +602,9 @@ function exportToPDF() {
           <span class="req-pct">${r.progress || 0}%</span>
         </div>`).join('');
 
-  const win = window.open('', '_blank');
+  // Exportar/imprimir la ficha del proyecto pide 2FA y sale con marca de agua (doc-seguro.js)
+  if (!window.QubiraDoc) { toast('No se pudo cargar la verificación en dos pasos. Recarga la página.', 'error'); return; }
+  const win = window.QubiraDoc.ventanaImpresion({ codigo: _project?.code || '', titulo: `Ficha del proyecto ${_project?.name || ''}` });
   win.document.write(`
   <!DOCTYPE html>
   <html lang="es">

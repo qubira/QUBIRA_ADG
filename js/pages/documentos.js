@@ -358,8 +358,9 @@ function pintarConfig() {
 async function imprimir(codigo) {
   let m;
   try { m = (await api.get('/documentos/membrete/' + encodeURIComponent(codigo))).data; } catch (e) { toast(e.message, 'error'); return; }
-  const w = window.open('', '_blank');
-  if (!w) { toast('Permite las ventanas emergentes para imprimir', 'error'); return; }
+  // Imprimir pide 2FA; los tipos que se entregan a terceros (CST, CTR, PRF) salen sin marca «uso interno»
+  if (!window.QubiraDoc) { toast('No se pudo cargar la verificación en dos pasos. Recarga la página.', 'error'); return; }
+  const w = window.QubiraDoc.ventanaImpresion({ codigo, titulo: m.titulo, externo: ['CST', 'CTR', 'PRF'].includes(m.tipo?.sigla) });
   const firma = f => `<div class="firma"><div class="linea"></div><b>${esc(f.nombre)}</b><span>${esc(f.cargo || '')}</span>
     <small>${f.accion === 'CREA' ? 'Elaboró' : f.accion === 'REVISA' ? 'Revisó' : 'Aprobó'} · ${esc(f.area)} · ${new Date(f.fecha).toLocaleDateString('es-PE')}</small>${f.motivo ? `<small class="mot">${esc(f.motivo)}</small>` : ''}</div>`;
   w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${esc(m.codigo)}</title>

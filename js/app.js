@@ -5,7 +5,7 @@ import { PANEL }                       from './panel.js';
 import { render as renderLogin }       from './pages/login.js';
 import { render as renderDashboard }   from './pages/dashboard.js';
 import { render as renderProjects }    from './pages/projects.js?v=48';
-import { render as renderProjectDetail } from './pages/project-detail.js?v=20261205h';
+import { render as renderProjectDetail } from './pages/project-detail.js?v=20261205i';
 import { render as renderFlujo } from './pages/flujo.js';
 import { render as renderCasos } from './pages/casos.js';
 import { render as renderSgi } from './pages/sgi.js';
@@ -13,14 +13,14 @@ import { render as renderContracts }   from './pages/contracts.js?v=20261205a';
 import { render as renderConfig }      from './pages/configuracion.js';
 import { render as renderCalendario }  from './pages/calendario.js';
 import { render as renderJerarquia }  from './pages/jerarquia.js';
-import { render as renderDocumentos } from './pages/documentos.js?v=1';
+import { render as renderDocumentos } from './pages/documentos.js?v=20261205a';
 import { render as renderAuditoria }   from './pages/auditoria.js';
 import { render as renderVisitas }     from './pages/visitas.js?v=46';
 import { render as renderCostoHerramientas } from './pages/costo-herramientas.js';
 import { render as renderInfoTecnico }       from './pages/info-tecnico.js?v=33';
-import { render as renderCalidad }           from './pages/calidad.js';
+import { render as renderCalidad }           from './pages/calidad.js?v=20261205a';
 import { render as renderQubiraWeb }         from './pages/qubira-web.js?v=44';
-import { render as renderInformesEstado }    from './pages/informes-estado.js?v=20261205f';
+import { render as renderInformesEstado }    from './pages/informes-estado.js?v=20261205g';
 
 // ─── Router ───────────────────────────────────────────────────────────────────
 const exactRoutes = {};

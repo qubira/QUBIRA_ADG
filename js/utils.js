@@ -281,7 +281,7 @@ export function pedirMotivo(message, { title = 'Anular', confirmLabel = 'Anular'
 /* Visor oficial: membrete con código y, para descargar o imprimir, verificación
    en dos pasos + copia controlada con marca de agua (ver js/visor-oficial.js). */
 export function previewFile(url, filename, meta = {}) {
-  import('./visor-oficial.js?v=20261205a')
+  import('./visor-oficial.js?v=20261205b')
     .then(m => m.abrirVisorOficial(url, filename, meta))
     .catch(() => previewFileSimple(url, filename));
 }

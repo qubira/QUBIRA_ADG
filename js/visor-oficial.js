@@ -201,13 +201,13 @@ async function autorizar(accion, url, m) {
       if (m.autorizar) return await m.autorizar(accion, r.code);
       // fetch directo: /auth/totp/verify responde 401 a un código mal escrito y api.js cerraría la sesión
       const base = (location.hostname === 'localhost' || location.hostname === '127.0.0.1') ? 'http://localhost:4000' : 'https://api-qubira.onrender.com';
-      const resp = await fetch(base + '/api/auth/totp/verify', {
+      const resp = await fetch(base + '/api/auth/doc-verificacion', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token') || ''}` },
-        body: JSON.stringify({ code: r.code }),
+        body: JSON.stringify({ code: r.code, accion, codigo: m.codigo || '', titulo: m.titulo || '', modulo: location.hostname.split('.')[0] }),
       });
       const j = await resp.json().catch(() => ({}));
       if (!resp.ok || !j.ok) throw new Error(j.error || 'Código inválido');
-      return { url, usuario: (JSON.parse(localStorage.getItem('user') || 'null') || {}).nombre || '', emitido: new Date().toISOString() };
+      return { url, usuario: j.usuario || '', emitido: j.emitido || new Date().toISOString() };
     } catch (err) {
       aviso(err.message || 'Código inválido', 'error');
       if (/no tiene activada|suspendida|bloqueada/i.test(err.message || '')) return null;
@@ -366,4 +366,30 @@ async function pdfDesdeHoja(url, tipo, m, traza) {
   } finally {
     caja.remove();
   }
+}
+
+/* Membrete de un documento de proyecto (ti.documents) — mismo formato en ADG, GG y OTI */
+const CATS_DOC = {
+  general: 'Informe general', report: 'Informe', technical: 'Informe técnico', financial: 'Informe financiero',
+  legal: 'Informe legal', manual: 'Manual', other: 'Otro documento', acta: 'Acta', memorando: 'Memorando',
+  solicitud: 'Solicitud', plan: 'Plan', formato: 'Formato',
+};
+export function metaDocumentoProyecto(d = {}, proyecto = '') {
+  const origen = String(d.origen_area || 'OTI').toUpperCase();
+  return {
+    titulo: d.title, subtitulo: [CATS_DOC[d.category] || 'Documento', proyecto ? `Proyecto ${proyecto}` : ''].filter(Boolean).join(' – '),
+    codigo: d.codigo || '', version: `${d.version || 1}.0`,
+    fecha: d.created_at ? new Date(d.created_at).toLocaleDateString('es-PE', { timeZone: 'America/Lima' }) : '',
+    areas: [...new Set([origen, 'OTI', 'ADG', 'GG'])].join(' · '), restriccion: 'Uso restringido',
+    autorizar: async (accion, code) => {
+      const base = (location.hostname === 'localhost' || location.hostname === '127.0.0.1') ? 'http://localhost:4000' : 'https://api-qubira.onrender.com';
+      const r = await fetch(`${base}/api/ti/documents/${d.id}/descarga`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token') || ''}` },
+        body: JSON.stringify({ accion, code }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'Código inválido');
+      return j;
+    },
+  };
 }
