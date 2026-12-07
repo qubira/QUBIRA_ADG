@@ -11,7 +11,7 @@ import { render as renderCasos } from './pages/casos.js';
 import { render as renderSgi } from './pages/sgi.js';
 import { render as renderContracts }   from './pages/contracts.js?v=20261205a';
 import { render as renderConfig }      from './pages/configuracion.js';
-import { render as renderCalendario }  from './pages/calendario.js?v=2';
+import { render as renderCalendario }  from './pages/calendario.js?v=3';
 import { render as renderJerarquia }  from './pages/jerarquia.js';
 import { render as renderDocumentos } from './pages/documentos.js?v=20261205b';
 import { render as renderAuditoria }   from './pages/auditoria.js';
